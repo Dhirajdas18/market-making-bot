@@ -701,5 +701,33 @@ def check_report(out: Path) -> dict:
     return printed
 
 
+def checkview_report(out: Path) -> dict:
+    """Charts and numbers from the saved runs/check.json (never recomputes)."""
+    saved = json.loads((RUNS / "check.json").read_text())
+    bt = json.loads((DOCS / "backtest.json").read_text())
+    res = saved["results"]
+    pr = {"ran": saved["ran"], **saved["printed"]}
+    for sym, r in res.items():
+        fz = bt["stats"][sym]["parts"]
+        rp = r["parts"]
+        pr[f"{sym} fit zone vs check (USDT/day)"] = (
+            f"{fz['pnl']:+.2f} vs {r['mean']:+.2f}; check parts spread {rp['spread']:+.2f}, "
+            f"inventory {rp['inventory']:+.2f}, fees {-rp['fees']:+.2f}")
+    c = plots.SERIES
+    fig, ax = plt.subplots(figsize=(8, 4.4))
+    for j, (sym, r) in enumerate(res.items()):
+        x = j + np.random.default_rng(j).uniform(-0.15, 0.15, len(r["daily"]))
+        ax.scatter(x, r["daily"], s=22, color=c[j], label=sym)
+        ax.hlines(r["mean"], j - 0.3, j + 0.3, color=plots.TEXT, lw=2)
+    ax.axhline(0, color=plots.MUTED, lw=1, ls="--")
+    ax.set_xticks(range(len(res)), list(res))
+    ax.set_ylabel("Profit per check day (USDT)")
+    ax.set_title("The once-only check, Jan-Mar 2024: every symbol loses", loc="left")
+    fig.tight_layout()
+    plots.save(fig, out, "check")
+    return pr
+
+
 REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report,
-                 "backtest": backtest_report, "check": check_report}
+                 "backtest": backtest_report, "check": check_report,
+                 "checkview": checkview_report}

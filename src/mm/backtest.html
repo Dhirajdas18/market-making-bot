@@ -1,0 +1,20 @@
+<p class="note">How it works: GLFT quotes (finding 2's model) set once a second from the real Binance
+book, 100 USDT orders, inventory capped at 10 orders, fills only when a trade goes through the quote
+(the cautious count from finding 3), quotes live 250 ms after they are set, VIP 0 fees (maker 0.02%,
+taker 0.05%) and funding charged, any inventory sold off at the end of each day. Twelve versions
+were tried on $fitdays days of 2023; the best by Sharpe ratio was frozen and checked once on
+$checkdays new days of early 2024.</p>
+<h3 id="bt-variants">Twelve versions on 2023 days</h3>
+<p class="note">How to read it: mean profit per day of each version; orange is the one the luck gate
+picked (highest Sharpe ratio). γ is risk aversion; micro means quoting around the microprice
+instead of the mid; pull means stepping back in fast markets. $gate</p>
+<div class="calc"><div class="calc-controls"><label>Symbol <select id="bt-sym">$opts</select>
+</label></div></div>
+<div id="c-bt-variants" class="sim-chart tall" role="img" aria-label="Mean daily profit of each version"></div>
+<h3 id="bt-parts">Where the money goes</h3>
+<p class="note">How to read it: for the picked version, what quoting earned from the spread, what
+was lost to price moves while holding inventory, and what fees and funding cost, per day.</p>
+<div id="c-bt-parts" class="sim-chart" role="img" aria-label="Profit split into spread, inventory, fees and funding"></div>
+$checkhtml
+<script id="mm-bt" type="application/json">$data</script>
+<script>$js</script>

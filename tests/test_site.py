@@ -57,3 +57,16 @@ def test_fills_section_renders_with_micro():
     html = build_html({"micro": _fake(), "fills": f})
     assert 'id="c-fillrules"' in html and 'id="c-intensity"' in html and "$" not in html.split(
         '<script id="mm-fills"')[0].split("<main")[1]
+
+
+def test_backtest_section_with_and_without_check():
+    st = {"gate": {"pass": False, "dsr": 0.0}, "chosen": "g1-mid-all", "days": ["d"] * 48,
+          "variants": {"g1-mid-all": {"mean": -1.0, "sd": 1.0, "sharpe": -1.0}},
+          "parts": {"spread": 1.0, "inventory": -1.0, "fees": 1.0, "funding": 0.0}}
+    b = {"symbols": ["BTCUSDT"], "stats": {"BTCUSDT": st}}
+    html = build_html({"backtest": b})
+    assert 'id="c-bt-variants"' in html and 'id="c-bt-check"' not in html
+    chk = {"results": {"BTCUSDT": {"mean": -2.0, "p": 0.9, "pass": False, "deciding": True,
+                                   "daily": [-1.0, -3.0]}}}
+    html = build_html({"backtest": b, "check": chk})
+    assert 'id="c-bt-check"' in html and "failed" in html

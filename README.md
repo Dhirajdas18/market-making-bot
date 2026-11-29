@@ -16,7 +16,7 @@ the quoting simulator with your own settings and explore the tick-data measureme
 - [x] Tick data and microstructure: spreads, trade signs, adverse selection
 - [x] Avellaneda–Stoikov quoting from scratch, checked on a simulated market
 - [x] A fill model with queue position, scored on real ticks
-- [ ] The backtest with dated fees and funding, and its once-only check
+- [x] The backtest with dated fees and funding, and its once-only check
 - [ ] A live paper bot on the exchange stream
 - [ ] Trading costs from daily bars, scored against true spreads
 - [ ] What a trade costs the reference model
@@ -123,13 +123,44 @@ second. Measured on 1-second steps, then fitted on 12 days and checked on the 4 
 - **Fitted values:** BTCUSDT A 0.071 per second, k 0.740 per bp; ETHUSDT 0.078, 0.769; TRBUSDT 0.073,
   0.194.
 
+### 4. The backtest loses after fees, and the once-only check confirms it
+
+<table><tr>
+<td><a href="docs/img/backtest_parts.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/backtest_parts.png"><img src="docs/img/backtest_parts.gif" alt="Chosen variant's daily profit split into spread, inventory moves, fees and funding"></picture></a></td>
+<td><a href="docs/img/check.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/check.png"><img src="docs/img/check.gif" alt="Profit per check day in early 2024 for each symbol"></picture></a></td>
+</tr></table>
+
+GLFT quotes (finding 2) set once a second from the real Binance book, 100 USDT orders, inventory
+capped at 10 orders, quotes live 250 ms after they are set, fills only when a trade goes through the
+quote (the cautious rule of finding 3), VIP 0 fees (maker 0.02%, taker 0.05%; third-party figures, the
+official dated fee page is not machine-readable) and funding charged, inventory sold at the end of each
+day. Twelve versions (risk aversion 0.01 / 0.1 / 1, mid or microprice, quoting always or pulling in fast
+markets) on 48 seeded days of 2023; the luck gate from an earlier repo picks the best by Sharpe ratio.
+That pick, every setting and the pass rule were [pre-registered](runs/preregistration.md) before 30
+seeded days of January–March 2024 were read once.
+
+- **All twelve versions lose on 2023 days, on every symbol:** the gate fails for all three. The pick on
+  BTCUSDT loses 122.49 USDT a day: it earns +61.32 from the spread, loses −97.44 to inventory moves and
+  −86.36 to fees.
+- **The check fails:** BTCUSDT −295.30 USDT a day and ETHUSDT −370.16 on the 2024 days, p 1.000 for both;
+  TRBUSDT (beside) −103.34.
+- **Fees alone don't explain it:** with no maker fee the pick still loses 90.57 (BTCUSDT) and 114.69
+  (ETHUSDT) a day on the check days; breaking even on 2023 days needed a maker rebate of 0.0084%.
+- **Quoting less loses less:** the most risk-averse version that pulls its quotes in fast markets lost
+  least in 2023 and loses 31.22 (BTCUSDT), 37.17 (ETHUSDT) and 2.84 (TRBUSDT) a day in 2024.
+- **Faster helps, a little:** quotes live after 50 ms instead of 250 ms lose 101.59 instead of 122.49 on
+  BTCUSDT (2023 days); after 1 s, 188.35. The one-second decision clock itself is the bigger limit: real
+  makers requote within milliseconds.
+
 ## Quick start
 
 ```bash
 uv sync
 uv run mm report micro   # downloads the sample days into MM_DATA_DIR (default data/binance)
 uv run mm report model
-uv run mm report fills   # topics: micro, model, fills
+uv run mm report fills
+uv run mm report backtest   # 48 fit days; then `check` runs once (runs/check.json), `checkview` reads it
+# topics: micro, model, fills, backtest, check, checkview
 uv run python scripts/build_site.py  # site/index.html from docs/data
 uv run pytest
 ```
@@ -147,6 +178,10 @@ uv run pytest
   in node).
 - `src/mm/fills.py`: four fill rules for a resting quote (trade-through, FIFO queue, queue capped by
   the visible book, any touch trade), markouts, trade-reach rates, the A·e^(−kδ) fit, day blocks.
+- `src/mm/steps.py`, `engine.py`, `backtest.py`: one row per second (book, deepest trades after the
+  latency), the GLFT backtest (EWMA volatility, inventory cap, post-only, fees, funding, flatten), days,
+  funding files and the twelve variants.
+- `src/mm/gate.py`: the luck gate and deflated Sharpe ratio, ported from the deflated-Sharpe repo.
 - `src/mm/symbols.py`: tick sizes from the price grid, the volume ranking and the thin-symbol rule.
 - `src/mm/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: spreads in basis points of the mid; a trade's quote is the last one stamped strictly

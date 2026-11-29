@@ -23,6 +23,8 @@ LABJS = (HERE / "lab.js").read_text(encoding="utf-8")
 SIMUI = (HERE / "sim-ui.js").read_text(encoding="utf-8")
 FILLSJS = (HERE / "fills.js").read_text(encoding="utf-8")
 FILLS = Template((HERE / "fills.html").read_text(encoding="utf-8"))
+BTJS = (HERE / "bt.js").read_text(encoding="utf-8")
+BT = Template((HERE / "backtest.html").read_text(encoding="utf-8"))
 SIM = Template((HERE / "sim.html").read_text(encoding="utf-8"))
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/market-making-bot"
@@ -121,7 +123,45 @@ def sim_section(d: dict) -> str:
                           data=json.dumps({"rows": m["rows"]}), labjs=LABJS, simui=SIMUI)
 
 
+def backtest_section(d: dict) -> str:
+    if "backtest" not in d:
+        return '<p class="note">The backtest is being built.</p>'
+    b = d["backtest"]
+    gate = " ".join(
+        f"{s}: {'passed' if b['stats'][s]['gate']['pass'] else 'failed'} "
+        f"(DSR {b['stats'][s]['gate']['dsr']:.2f})." for s in b["symbols"])
+    chk = d.get("check")
+    checkhtml = ""
+    if chk:
+        rows = "".join(
+            f'<tr><th scope="row">{s}</th><td>{r["mean"]:+.1f}</td><td>{r["p"]:.3f}</td>'
+            f'<td>{("passed" if r["pass"] else "failed") if r["deciding"] else "beside"}</td></tr>'
+            for s, r in chk["results"].items())
+        checkhtml = (
+            '<h3 id="bt-check">The once-only check, early 2024</h3>\n<p class="note">How to read '
+            "it: each dot is one check day. The rule, written down and pushed before these days "
+            "were read: mean profit above 0 with a block-bootstrap p below 0.05, for BTCUSDT and "
+            "ETHUSDT separately.</p>\n"
+            '<div class="table-scroll" tabindex="0" role="region" aria-label="Check results">'
+            '<table class="data compact"><thead><tr><th scope="col">Symbol</th>'
+            '<th scope="col">Mean USDT/day</th><th scope="col">p</th><th scope="col">Result</th>'
+            f"</tr></thead><tbody>{rows}</tbody></table></div>\n"
+            '<div id="c-bt-check" class="sim-chart" role="img" '
+            'aria-label="Profit per check day by symbol"></div>')
+    data = {"symbols": b["symbols"], "stats": {s: {k: b["stats"][s][k] for k in
+                                                   ("variants", "chosen", "parts")}
+                                               for s in b["symbols"]},
+            "check": {"results": {s: {"daily": r["daily"]} for s, r in chk["results"].items()}}
+            if chk else None}
+    first = b["stats"][b["symbols"][0]]
+    return BT.substitute(fitdays=len(first["days"]), checkdays=30, gate=gate,
+                         opts="".join(f"<option>{s}</option>" for s in b["symbols"]),
+                         checkhtml=checkhtml, data=json.dumps(data), js=BTJS)
+
+
 SECTIONS = [
+    ("Backtest", "The quoting model on real Binance ticks with fees, and its once-only check. "
+     "Research only, not investment advice.", backtest_section),
     ("Quoting simulator", "Avellaneda–Stoikov, symmetric and GLFT quoting on a simulated "
      "market, run in your browser. Research only, not investment advice.", sim_section),
     ("What a quote faces", "Spreads, fills and adverse selection on Binance futures ticks. "
