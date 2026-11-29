@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from string import Template
 
+import numpy as np
+
 from mm import plots
 
 FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
@@ -19,6 +21,8 @@ HERE = Path(__file__).parent
 CHARTS = (HERE / "charts.js").read_text(encoding="utf-8")
 LABJS = (HERE / "lab.js").read_text(encoding="utf-8")
 SIMUI = (HERE / "sim-ui.js").read_text(encoding="utf-8")
+FILLSJS = (HERE / "fills.js").read_text(encoding="utf-8")
+FILLS = Template((HERE / "fills.html").read_text(encoding="utf-8"))
 SIM = Template((HERE / "sim.html").read_text(encoding="utf-8"))
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/market-making-bot"
@@ -75,7 +79,21 @@ median, averaged over the sample days.</p>
 and ask. Each dot is a day; on the dashed line the guess equals the true effective spread. Days
 where the formula gives no answer (prices trending) are left out.</p>
 <div id="c-roll" class="sim-chart" role="img" aria-label="Roll estimate against true spread"></div>
-""" + charts_js(m)
+""" + charts_js(m) + fills_section(d)
+
+
+def fills_section(d: dict) -> str:
+    if "fills" not in d or "micro" not in d:
+        return ""
+    f = d["fills"]
+    errs = "; ".join(f"{s}: A {f['stats'][s]['A']:.3f}/s, k {f['stats'][s]['k']:.2f} per bp, "
+                     f"held-out miss ×{np.exp(f['stats'][s]['heldout_err']):.2f} "
+                     f"(in-sample ×{np.exp(f['stats'][s]['insample_err']):.2f})"
+                     for s in f["symbols"])
+    return FILLS.substitute(days=len(d["micro"]["days"]), usdt="100",
+                            opts="".join(f"<option>{s}</option>" for s in f["symbols"]),
+                            errs="Typical miss (median factor) — " + errs, data=json.dumps(f),
+                            js=FILLSJS)
 
 
 def charts_js(m: dict) -> str:

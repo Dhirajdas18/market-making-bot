@@ -44,3 +44,16 @@ def test_sim_section_embeds_model_and_scripts():
     for cid in ("c-sim-path", "c-sim-hist", "c-paper", "sim-run", "mm-model"):
         assert f'id="{cid}"' in html
     assert "const MM =" in html and "10,000 simulated days" in html.replace("\n", " ")
+
+
+def test_fills_section_renders_with_micro():
+    rules = {r: {"fill_rate": 0.5, "median_wait_s": 3.0, "markout_1s": 0.1, "markout_10s": 0.0,
+                 "markout_60s": -0.5} for r in ("through", "fifo", "capped", "touch")}
+    st = {"orders": 10, "rules": rules, "A": 0.1, "k": 0.5, "deltas": [0.25, 0.5],
+          "obs": [0.1, 0.05], "fit": [0.1, 0.05], "blocks": [], "heldout_err": 0.1,
+          "insample_err": 0.05}
+    syms = ["BTCUSDT", "ETHUSDT", "XUSDT"]
+    f = {"symbols": syms, "rules": list(rules), "stats": dict.fromkeys(syms, st)}
+    html = build_html({"micro": _fake(), "fills": f})
+    assert 'id="c-fillrules"' in html and 'id="c-intensity"' in html and "$" not in html.split(
+        '<script id="mm-fills"')[0].split("<main")[1]

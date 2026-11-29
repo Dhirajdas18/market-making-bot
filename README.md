@@ -15,7 +15,7 @@ the quoting simulator with your own settings and explore the tick-data measureme
 
 - [x] Tick data and microstructure: spreads, trade signs, adverse selection
 - [x] Avellaneda–Stoikov quoting from scratch, checked on a simulated market
-- [ ] A fill model with queue position, scored on real ticks
+- [x] A fill model with queue position, scored on real ticks
 - [ ] The backtest with dated fees and funding, and its once-only check
 - [ ] A live paper bot on the exchange stream
 - [ ] Trading costs from daily bars, scored against true spreads
@@ -87,12 +87,46 @@ at ±10; the in-browser simulator runs the same steps in JavaScript, checked aga
 
 <p align="center"><a href="docs/img/path.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/path.png"><img src="docs/img/path.gif" alt="One simulated day: mid, bid and ask with inventory below"></picture></a></p>
 
+### 3. Whichever way a fill is counted, a quote at the best price loses
+
+<p align="center"><a href="docs/img/fillrules.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/fillrules.png"><img src="docs/img/fillrules.gif" alt="Fill rate within 60 seconds and maker gain per fill, by fill rule and symbol"></picture></a></p>
+
+Every 10 seconds of the 16 sample days, a 100 USDT order joins the back of the best bid and of the best
+ask and rests at its price for 60 seconds (276,064 placements per symbol). Binance publishes no
+per-order queue data, so whether it would have filled is bounded by four rules: only when a trade goes
+through its price (lowest); when the queue ahead has traded first (FIFO); the same but never more queue
+ahead than the book shows at that price (capped); on any trade at its price (highest). The gain per fill
+is the mid 60 seconds later against the fill price.
+
+- **It fills often:** 71–97% within a minute on BTCUSDT, 73–96% on ETHUSDT, 58–82% on TRBUSDT.
+- **Every realistic rule loses:** BTCUSDT −1.13 bp per fill (trade-through), −0.97 (FIFO), −0.88
+  (capped); ETHUSDT −1.11 / −0.99 / −0.91; TRBUSDT −1.94 / −1.69 / −1.54. Fees are not yet charged.
+- **Only the impossible-to-know upper bound breaks even:** counting a fill on any trade at our price
+  gives −0.09 bp (BTC), −0.18 (ETH), +0.38 (TRB). The gap between the rules is the price of not
+  knowing the queue.
+- **The more certain the fill, the worse it is:** a trade-through fill comes when the price is already
+  moving against the quote; it loses most within the first second (BTCUSDT −0.81 bp after 1 s).
+
+<p align="center"><a href="docs/img/intensity.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/intensity.png"><img src="docs/img/intensity.gif" alt="How often trades reach each distance from the mid, observed and fitted"></picture></a></p>
+
+The quoting models of finding 2 assume a quote δ from the mid is reached at A·e<sup>−kδ</sup> per
+second. Measured on 1-second steps, then fitted on 12 days and checked on the 4 left out, four times:
+
+- **One exponential bends the wrong way:** trades reach the nearest and the farthest distances more
+  often than the fit says and the middle less often (BTCUSDT ×1.72 at 0.25 bp, ×0.72 at 3 bp, ×1.60
+  at 6 bp; TRBUSDT ×2.89, ×0.67, ×2.02).
+- **It carries over to unseen days for BTCUSDT, not for TRBUSDT:** the typical miss is ×1.18 on BTCUSDT,
+  ×1.45 on ETHUSDT and ×2.46 on TRBUSDT (fitted days: ×1.30 / ×1.28 / ×1.48).
+- **Fitted values:** BTCUSDT A 0.071 per second, k 0.740 per bp; ETHUSDT 0.078, 0.769; TRBUSDT 0.073,
+  0.194.
+
 ## Quick start
 
 ```bash
 uv sync
 uv run mm report micro   # downloads the sample days into MM_DATA_DIR (default data/binance)
-uv run mm report model   # topics: micro, model
+uv run mm report model
+uv run mm report fills   # topics: micro, model, fills
 uv run python scripts/build_site.py  # site/index.html from docs/data
 uv run pytest
 ```
@@ -108,6 +142,8 @@ uv run pytest
 - `src/mm/sim.py`: the simulated market (paper's procedure) with injectable random numbers; mulberry32.
 - `src/mm/lab.js`, `sim-ui.js`: the same quotes and simulator in the browser (checked against Python
   in node).
+- `src/mm/fills.py`: four fill rules for a resting quote (trade-through, FIFO queue, queue capped by
+  the visible book, any touch trade), markouts, trade-reach rates, the A·e^(−kδ) fit, day blocks.
 - `src/mm/symbols.py`: tick sizes from the price grid, the volume ranking and the thin-symbol rule.
 - `src/mm/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: spreads in basis points of the mid; a trade's quote is the last one stamped strictly

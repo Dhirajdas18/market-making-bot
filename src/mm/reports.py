@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from mm import binance, micro, plots, quoting, sim, symbols
+from mm import binance, fills, micro, plots, quoting, sim, symbols
 
 DOCS = Path("docs/data")
 
@@ -404,4 +404,136 @@ def _model_charts(out: Path, runs: dict, curves: dict) -> None:
     plots.save(fig, out, "lean")
 
 
-REPORTS: dict = {"micro": micro_report, "model": model_report}
+DELTAS = {"BTCUSDT": np.arange(0, 6.01, 0.25), "ETHUSDT": np.arange(0, 6.01, 0.25),
+          "TRBUSDT": np.arange(0, 30.01, 1.0)}
+ORDER_USDT = 100.0
+MARK_S = (1, 10, 60)
+
+
+def fill_day(sym: str, day: dt.date) -> tuple[pd.DataFrame, list[float]]:
+    """Fills of 10-second placements on both sides and the day's reach rates; cached."""
+    base = derived() / "fills" / sym / day.isoformat()
+    if base.with_suffix(".json").exists():
+        return pd.read_parquet(base.with_suffix(".parquet")), json.loads(
+            base.with_suffix(".json").read_text())
+    q, _ = micro.clean(binance.quotes(sym, day))
+    t = binance.trades(sym, day)
+    qt = micro.quoted(q)
+    times = fills.place_times(q)
+    size = ORDER_USDT / float(qt["mid"].median())
+    parts = []
+    for side in ("bid", "ask"):
+        o = fills.simulate_fills(fills.orders_at_touch(q, times, side, size), q, t, side, size)
+        o["side"] = side
+        o["mid0"] = micro.mid_after(qt, o["t0"].to_numpy(), 0)
+        for r in fills.RULES:
+            ft = o[f"t_{r}"].to_numpy()
+            for h in MARK_S:
+                m = micro.mid_after(qt, np.nan_to_num(ft, nan=0).astype(np.int64), h * 1000)
+                o[f"mk{h}_{r}"] = np.where(np.isnan(ft), np.nan,
+                                           fills.markout_bp(o["price"].to_numpy(), side, m))
+        parts.append(o)
+    out = pd.concat(parts, ignore_index=True)
+    ts = q["ts"].to_numpy()
+    rates = fills.reach_rates(q, t, DELTAS[sym], start=int(ts[0]), end=int(ts[-1])).tolist()
+    base.parent.mkdir(parents=True, exist_ok=True)
+    out.to_parquet(base.with_suffix(".parquet"), index=False)
+    base.with_suffix(".json").write_text(json.dumps(rates))
+    return out, rates
+
+
+def fills_report(out: Path) -> dict:
+    thin, _, _ = thin_symbol()
+    syms, days = [*symbols.MAJORS, thin], binance.sample_days()
+    res, pr = {}, {"placements": "one every 10 s per side, joining the back of the best level, "
+                                 f"{ORDER_USDT:.0f} USDT; fills within 60 s"}
+    for sym in syms:
+        got = [fill_day(sym, d) for d in days]
+        o = pd.concat([g[0] for g in got], ignore_index=True)
+        rates = np.array([g[1] for g in got])
+        d = DELTAS[sym]
+        rules = {}
+        for r in fills.RULES:
+            f = o[f"t_{r}"].notna()
+            wait = (o.loc[f, f"t_{r}"] - o.loc[f, "t0"]) / 1000
+            rules[r] = {"fill_rate": float(f.mean()), "median_wait_s": float(wait.median()),
+                        **{f"markout_{h}s": float(o.loc[f, f"mk{h}_{r}"].mean()) for h in MARK_S}}
+        lo = d > 0  # δ = 0 counts any trade at all; the fit is for distances beyond the mid
+        A, k = fills.fit_intensity(d[lo], rates.mean(axis=0)[lo])
+        errs, preds = [], []
+        for fit_days, test_days in fills.day_blocks(list(range(len(days))), 4):
+            a_, k_ = fills.fit_intensity(d[lo], rates[fit_days].mean(axis=0)[lo])
+            obs = rates[test_days].mean(axis=0)
+            pred = a_ * np.exp(-k_ * d)
+            okk = (obs > 0) & lo
+            errs.append(float(np.median(np.abs(np.log(pred[okk] / obs[okk])))))
+            preds.append({"test_days": test_days, "pred": pred.tolist(), "obs": obs.tolist()})
+        fit_all = A * np.exp(-k * d)
+        obs_all = rates.mean(axis=0)
+        ok_all = (obs_all > 0) & lo
+        res[sym] = {"orders": len(o), "rules": rules, "A": A, "k": k, "deltas": d.tolist(),
+                    "obs": obs_all.tolist(), "fit": fit_all.tolist(), "blocks": preds,
+                    "heldout_err": float(np.median(errs)),
+                    "insample_err": float(np.median(np.abs(np.log(fit_all[ok_all]
+                                                                  / obs_all[ok_all]))))}
+        rr = res[sym]["rules"]
+        pr[f"{sym} fill rate in 60 s"] = ", ".join(f"{r} {rr[r]['fill_rate']:.1%}"
+                                                   for r in fills.RULES)
+        pr[f"{sym} median wait (s)"] = ", ".join(f"{r} {rr[r]['median_wait_s']:.1f}"
+                                                  for r in fills.RULES)
+        for h in MARK_S:
+            pr[f"{sym} markout {h}s (bp)"] = ", ".join(f"{r} {rr[r][f'markout_{h}s']:+.2f}"
+                                                       for r in fills.RULES)
+        pr[f"{sym} intensity"] = (f"A {A:.3f}/s, k {k:.3f} per bp; typical miss on unseen days "
+                                  f"x{np.exp(res[sym]['heldout_err']):.2f}, on fitted days "
+                                  f"x{np.exp(res[sym]['insample_err']):.2f} "
+                                  f"({len(o):,} placements)")
+        pr[f"{sym} observed / fit"] = ", ".join(
+            f"{dd:g} bp x{ob / fi:.2f}" for dd, ob, fi in zip(d, obs_all, fit_all, strict=True)
+            if dd in (d[1], d[len(d) // 2], d[-1]))
+    payload = {"symbols": syms, "rules": list(fills.RULES), "stats": res}
+    (DOCS / "fills.json").write_text(json.dumps(_nulls(payload)))
+    _fills_charts(out, payload)
+    return pr
+
+
+def _fills_charts(out: Path, d: dict) -> None:
+    syms, st, c = d["symbols"], d["stats"], plots.SERIES
+    names = {"through": "trade-through", "fifo": "queue (FIFO)", "capped": "queue, capped",
+             "touch": "any touch trade"}
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(12, 4.4))
+    x = np.arange(len(syms))
+    w = 0.2
+    for j, r in enumerate(fills.RULES):
+        a1.bar(x + (j - 1.5) * w, [st[s]["rules"][r]["fill_rate"] * 100 for s in syms], w,
+               color=c[j], label=names[r])
+        a2.bar(x + (j - 1.5) * w, [st[s]["rules"][r]["markout_60s"] for s in syms], w,
+               color=c[j])
+    a1.set_xticks(x, syms)
+    a2.set_xticks(x, syms)
+    a1.set_ylabel("Filled within 60 s (%)")
+    a2.set_ylabel("Maker gain 60 s after the fill (bp)")
+    a2.axhline(0, color=plots.TEXT, lw=0.8)
+    a1.set_title("How often a quote at the best price fills", loc="left")
+    a2.set_title("…and what each fill earns", loc="left")
+    fig.legend(*a1.get_legend_handles_labels(), loc="lower center", ncol=4, frameon=False,
+               fontsize=9)
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    plots.save(fig, out, "fillrules")
+
+    fig, axes = plt.subplots(1, len(syms), figsize=(12, 4))
+    for ax, s in zip(axes, syms, strict=True):
+        dd = np.array(st[s]["deltas"])
+        ax.semilogy(dd, st[s]["obs"], "o", ms=4, color=c[0], label="observed (16 days)")
+        ax.semilogy(dd, st[s]["fit"], color=c[1], lw=2, label="A·e^(−kδ) fit")
+        for b in st[s]["blocks"]:
+            ax.semilogy(dd, b["pred"], color=c[1], lw=0.8, alpha=0.5)
+        ax.set_title(s)
+        ax.set_xlabel("Distance from the mid (bp)")
+    axes[0].set_ylabel("Trades reaching it, per second")
+    axes[0].legend(fontsize=8, loc="lower left", frameon=False)
+    fig.tight_layout()
+    plots.save(fig, out, "intensity")
+
+
+REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report}

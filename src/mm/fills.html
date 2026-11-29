@@ -1,0 +1,22 @@
+<h3 id="fills">Would a quote at the best price have filled?</h3>
+<p class="note">How to read it: every 10 seconds of the $days sample days, a small order ($usdt USDT)
+joins the back of the best bid and of the best ask and rests for 60 seconds at its price. Binance
+does not publish where each order sits in the queue, so a fill can only be bounded. Lowest: it fills
+only when a trade goes through its price. Highest: it fills on any trade at its price. In between:
+the queue ahead of it must trade first (FIFO), or the same but never more ahead of it than the book
+shows at that price (capped). Maker gain is the mid 60 s later against the fill price.</p>
+<div class="calc"><div class="calc-controls"><label>Show <select id="fi-metric">
+<option value="fill_rate">Share filled</option><option value="markout_60s">Gain 60 s after a fill</option>
+<option value="markout_1s">Gain 1 s after a fill</option></select></label></div></div>
+<div id="c-fillrules" class="sim-chart" role="img" aria-label="Fill rate or gain per fill by fill rule and symbol"></div>
+<h3 id="intensity">How often trades reach a given distance</h3>
+<p class="note">How to read it: the quoting models assume a quote δ from the mid is reached at a rate
+A·e<sup>−kδ</sup>. Dots: how often trades actually reached each distance within a second. Solid line:
+the fit on all days. Dotted lines: fits that left out a quarter of the days, the test of whether the
+fit carries over. The typical held-out miss is shown below the chart.</p>
+<div class="calc"><div class="calc-controls"><label>Symbol <select id="fi-sym">$opts</select>
+</label></div></div>
+<div id="c-intensity" class="sim-chart" role="img" aria-label="Rate at which trades reach each distance from the mid"></div>
+<p class="note">$errs</p>
+<script id="mm-fills" type="application/json">$data</script>
+<script>$js</script>
