@@ -93,11 +93,32 @@ def test_run_reconnects_after_a_dropped_stream_and_keeps_the_session(monkeypatch
                 yield WS(book[:20], drop=True)
                 yield WS(book[20:], drop=False)
             else:
-                yield WS([{"e": "aggTrade", "T": t0 + 5, "p": "300.0", "q": "0.01", "m": True}],
-                         drop=False)
+                mark = [{"e": "markPriceUpdate", "E": t0 + i * 1000, "T": t0 + 10**7, "r": "0.0001"}
+                        for i in range(5)]
+                yield WS([{"e": "aggTrade", "T": t0 + 5, "p": "300.0", "q": "0.01", "m": True}]
+                         + mark, drop=False)
         return gen()
 
     monkeypatch.setattr(wc, "connect", fake_connect)
     s, res = asyncio.run(live.run("TEST", 0.05, {"a": dict(P, warmup=1)}, 50.0))
     assert s.reconnects == 1 and len(s.books) == 40 and s.steps_done >= 1
     assert res["a"]["reason"] == "end"
+
+
+def test_a_lagging_trade_stream_does_not_change_the_result():
+    """In the BTC session the replay differed (547 fills against 549 live): stepping on the newest
+    message of either stream misses trades that arrive over 1 s behind the book stream. A step now
+    waits until both streams have passed its window."""
+    books, trades = _feed(2)
+    msgs = [(b[0] + 20, "b", b) for b in books] + [(t[0] + 1500, "t", t) for t in trades]
+    s = live.Session({"a": dict(P, gamma=0.01, pull=False)}, latency_ms=250)
+    for recv, kind, m in sorted(msgs, key=lambda x: x[0]):
+        (s.on_book if kind == "b" else s.on_trade)(*m, recv=recv)
+        h = s.horizon()
+        if h is not None:
+            s.advance(h)
+    res = s.finish()
+    q, tr = s.frames()
+    st = steps.reduce_day(q, tr, 250, start=s.first_t, end=s.next_t + 250)
+    off = engine.run_day(st, dict(s.params["a"], tick=0.1), funding=[])
+    assert res["a"]["pnl"] == pytest.approx(off["pnl"]) and res["a"]["fills"] == off["fills"]
