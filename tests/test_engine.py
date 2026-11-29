@@ -61,3 +61,13 @@ def test_pessimistic_needs_a_trade_through_optimistic_a_touch():
     s.loc[10, "lo_sell"] = bid
     assert engine.run_day(s, BASE, funding=[])["fills"] == 0
     assert engine.run_day(s, dict(BASE, optimistic=True), funding=[])["fills"] == 1
+
+
+def test_draw_days_extends_the_sample_and_stays_in_zone():
+    from mm import backtest, binance
+    fit = backtest.fit_days()
+    assert len(fit) == 48 and set(binance.sample_days()) <= set(fit)
+    assert all(binance.FIT[0] <= d <= binance.FIT[1] for d in fit)
+    chk = backtest.check_days()
+    assert len(chk) == 30 and all(binance.CHECK[0] <= d <= binance.CHECK[1] for d in chk)
+    assert fit == backtest.fit_days() and chk == backtest.check_days()  # seeded

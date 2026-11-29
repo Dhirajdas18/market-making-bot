@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from mm import binance, fills, micro, plots, quoting, sim, symbols
+from mm import backtest, binance, engine, fills, gate, micro, plots, quoting, sim, symbols
 
 DOCS = Path("docs/data")
 
@@ -554,4 +554,152 @@ def _fills_charts(out: Path, d: dict) -> None:
     plots.save(fig, out, "intensity")
 
 
-REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report}
+def _intensity(sym: str) -> tuple[float, float]:
+    f = json.loads((DOCS / "fills.json").read_text())["stats"][sym]
+    return f["A"], f["k"]
+
+
+def run_variants(sym: str, days: list, level: float, **over) -> pd.DataFrame:
+    """Daily P&L (USDT) and parts for every variant over `days`."""
+    A, k = _intensity(sym)
+    rows = []
+    for d in days:
+        prep = backtest.prepare(sym, d)
+        fund = backtest.funding(sym, d)
+        lat = over.get("latency", backtest.MAIN_LATENCY)
+        for name, v in backtest.variants().items():
+            if over.get("only") and name != over["only"]:
+                continue
+            extra = {key: val for key, val in over.items() if key not in ("latency", "only")}
+            p = backtest.params(sym, prep["tick"], A, k, level, **v, **extra)
+            r = engine.run_day(prep[lat], p, fund)
+            rows.append({"day": d.isoformat(), "variant": name, **r})
+    return pd.DataFrame(rows)
+
+
+def backtest_report(out: Path) -> dict:
+    thin, _, _ = thin_symbol()
+    syms, days = [*symbols.MAJORS, thin], backtest.fit_days()
+    pr = {"fit days": f"{len(days)} ({days[0]} to {days[-1]}), 12 variants, latency "
+                      f"{backtest.MAIN_LATENCY} ms, maker {backtest.MAKER:.2%} taker "
+                      f"{backtest.TAKER:.2%}, pessimistic fills"}
+    res = {}
+    for sym in syms:
+        level = backtest.pull_level(sym, days)
+        df = run_variants(sym, days, level)
+        daily = df.pivot(index="day", columns="variant", values="pnl")
+        g = gate.gate(daily)
+        ch = g["chosen"]
+        c = df[df["variant"] == ch]
+        side = {}
+        for label, over in (("maker 0", {"maker": 0.0}), ("maker 0.01%", {"maker": 0.0001}),
+                            ("optimistic fills", {"optimistic": True}),
+                            ("latency 50 ms", {"latency": 50}),
+                            ("latency 1000 ms", {"latency": 1000})):
+            side[label] = float(run_variants(sym, days, level, only=ch, **over)["pnl"].mean())
+        zero = run_variants(sym, days, level, only=ch, maker=0.0)
+        tot = zero["notional"].sum()
+        breakeven = float(zero["pnl"].sum() / tot) if tot else 0.0
+        res[sym] = {"pull_level": level, "gate": g, "chosen": ch,
+                    "variants": {v: {"mean": float(daily[v].mean()), "sd": float(daily[v].std()),
+                                     "sharpe": float(daily[v].mean() / daily[v].std())}
+                                 for v in daily},
+                    "parts": {k_: float(c[k_].mean()) for k_ in
+                              ("pnl", "spread", "inventory", "fees", "funding", "fills",
+                               "notional")},
+                    "side": side, "breakeven_maker": breakeven, "daily": daily[ch].tolist(),
+                    "days": daily.index.tolist()}
+        pr[f"{sym} chosen"] = (f"{ch}: {c['pnl'].mean():+.2f} USDT/day (sd {c['pnl'].std():.2f}), "
+                               f"{c['fills'].mean():.0f} fills/day, gate "
+                               f"{'PASS' if g['pass'] else 'FAIL'} (daily Sharpe "
+                               f"{g['sharpe_daily']:+.3f} vs bar {g['bar_daily']:.3f}, DSR "
+                               f"{g['dsr']:.3f})")
+        pp = res[sym]["parts"]
+        pr[f"{sym} chosen parts (USDT/day)"] = (f"spread {pp['spread']:+.2f}, inventory "
+                                                f"{pp['inventory']:+.2f}, fees {-pp['fees']:+.2f}, "
+                                                f"funding {-pp['funding']:+.2f}")
+        pr[f"{sym} beside (USDT/day)"] = ", ".join(f"{k_} {v:+.2f}" for k_, v in side.items())
+        pr[f"{sym} break-even maker fee"] = f"{breakeven:+.4%} (negative = needs a rebate)"
+        pr[f"{sym} all variants (mean USDT/day)"] = ", ".join(
+            f"{v} {res[sym]['variants'][v]['mean']:+.2f}" for v in daily)
+    (DOCS / "backtest.json").write_text(json.dumps(_nulls({"symbols": syms, "stats": res})))
+    _backtest_charts(out, syms, res)
+    return pr
+
+
+def _backtest_charts(out: Path, syms: list, res: dict) -> None:
+    c = plots.SERIES
+    fig, ax = plt.subplots(figsize=(8, 4.4))
+    parts = ("spread", "inventory", "fees", "funding")
+    x = np.arange(len(syms))
+    for j, part in enumerate(parts):
+        vals = [res[s]["parts"][part] * (-1 if part in ("fees", "funding") else 1) for s in syms]
+        ax.bar(x + (j - 1.5) * 0.2, vals, 0.2, color=c[j], label={
+            "spread": "spread earned", "inventory": "inventory moves", "fees": "fees",
+            "funding": "funding"}[part])
+    ax.axhline(0, color=plots.TEXT, lw=0.8)
+    ax.set_xticks(x, syms)
+    ax.set_ylabel("USDT per day (100 USDT orders)")
+    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=4, frameon=False)
+    ax.set_title("Where the chosen variant's money goes (fit zone)", loc="left")
+    fig.tight_layout()
+    plots.save(fig, out, "backtest_parts")
+
+
+RUNS = Path("runs")
+CHECK_SYMS = ("BTCUSDT", "ETHUSDT")
+
+
+def block_bootstrap_p(x: np.ndarray, block: int = 5, draws: int = 10_000,
+                      seed: int = backtest.SEED_CHECK) -> float:
+    """One-sided p for mean > 0: share of block-resampled means of the centred series that reach
+    the observed mean (moving blocks of `block` days)."""
+    x = np.asarray(x, float)
+    n, rng = len(x), np.random.default_rng(seed)
+    c = x - x.mean()
+    starts = rng.integers(0, n - block + 1, size=(draws, -(-n // block)))
+    idx = (starts[:, :, None] + np.arange(block)).reshape(draws, -1)[:, :n]
+    return float((c[idx].mean(axis=1) >= x.mean()).mean())
+
+
+def check_report(out: Path) -> dict:
+    """The once-only check on the check zone. Writes runs/check.json; refuses to run again."""
+    path = RUNS / "check.json"
+    if path.exists():
+        saved = json.loads(path.read_text())
+        return {"already run": f"{saved['ran']} (runs/check.json); not run again",
+                **saved["printed"]}
+    bt = json.loads((DOCS / "backtest.json").read_text())
+    days = backtest.check_days()
+    printed, res = {"check days": f"{len(days)} ({days[0]} to {days[-1]})"}, {}
+    for sym in bt["symbols"]:
+        st = bt["stats"][sym]
+        ch, level = st["chosen"], st["pull_level"]
+        df = run_variants(sym, days, level, only=ch)
+        x = df["pnl"].to_numpy()
+        p = block_bootstrap_p(x)
+        passed = bool(x.mean() > 0 and p < 0.05)
+        side = {lab: float(run_variants(sym, days, level, only=ch, **o)["pnl"].mean())
+                for lab, o in (("maker 0", {"maker": 0.0}),
+                               ("optimistic fills", {"optimistic": True}))}
+        least = max(st["variants"], key=lambda v: st["variants"][v]["mean"])  # fit zone
+        side[f"least-loss variant {least}"] = float(
+            run_variants(sym, days, level, only=least)["pnl"].mean())
+        res[sym] = {"chosen": ch, "mean": float(x.mean()), "sd": float(x.std(ddof=1)), "p": p,
+                    "pass": passed, "deciding": sym in CHECK_SYMS, "side": side,
+                    "daily": x.tolist(), "days": df["day"].tolist(),
+                    "parts": {k_: float(df[k_].mean()) for k_ in
+                              ("spread", "inventory", "fees", "funding", "fills")}}
+        tag = ("PASS" if passed else "FAIL") if sym in CHECK_SYMS else "beside, not deciding"
+        printed[f"{sym} {ch}"] = (f"{x.mean():+.2f} USDT/day (sd {x.std(ddof=1):.2f}), "
+                                  f"p {p:.3f}: {tag}")
+        printed[f"{sym} beside (USDT/day)"] = ", ".join(f"{k_} {v:+.2f}" for k_, v in side.items())
+    RUNS.mkdir(exist_ok=True)
+    path.write_text(json.dumps(_nulls({"ran": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+                                       "results": res, "printed": printed}), indent=1))
+    (DOCS / "check.json").write_text(path.read_text())
+    return printed
+
+
+REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report,
+                 "backtest": backtest_report, "check": check_report}
