@@ -19,6 +19,20 @@ HALF_LIFE_S = 300
 RV_WINDOW = 60
 
 
+def crosses(trade_px: float, quote: float, tick: float, side: str, optimistic: bool,
+            grid: bool = True) -> bool:
+    """Does the deepest opposite trade fill our quote? Compared in whole ticks (grid=True): a
+    price computed as k·tick can differ from the parsed trade price in the last float bit.
+    grid=False reproduces the float comparison the pre-registered check ran with."""
+    if not math.isfinite(trade_px):
+        return False
+    if grid:
+        trade_px, quote = round(trade_px / tick), round(quote / tick)
+    if side == "bid":  # a sell at or below our bid
+        return trade_px <= quote if optimistic else trade_px < quote
+    return trade_px >= quote if optimistic else trade_px > quote
+
+
 def run_day(steps: pd.DataFrame, p: dict, funding: list[tuple[int, float]],
             record: bool = False) -> dict:
     t = steps["t"].to_numpy()
@@ -59,14 +73,15 @@ def run_day(steps: pd.DataFrame, p: dict, funding: list[tuple[int, float]],
             if q > -Q:
                 ask = max(math.ceil(fair_px[i] * (1 + da / 1e4) / tick - 1e-9) * tick,
                           bid_t[i] + tick)
-        if bid == bid and (lo[i] <= bid if p["optimistic"] else lo[i] < bid):
+        grid = p.get("grid", True)
+        if bid == bid and crosses(lo[i], bid, tick, "bid", p["optimistic"], grid):
             q += 1
             cash -= bid * units * (1 + p["maker"])
             fees += bid * units * p["maker"]
             spread += (mid[i] - bid) * units
             fills += 1
             paths["fill_prices"].append(bid)
-        if ask == ask and (hi[i] >= ask if p["optimistic"] else hi[i] > ask):
+        if ask == ask and crosses(hi[i], ask, tick, "ask", p["optimistic"], grid):
             q -= 1
             cash += ask * units * (1 - p["maker"])
             fees += ask * units * p["maker"]

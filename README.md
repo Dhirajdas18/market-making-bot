@@ -135,8 +135,9 @@ capped at 10 orders, quotes live 250 ms after they are set, fills only when a tr
 quote (the cautious rule of finding 3), VIP 0 fees (maker 0.02%, taker 0.05%; third-party figures, the
 official dated fee page is not machine-readable) and funding charged, inventory sold at the end of each
 day. Twelve versions (risk aversion 0.01 / 0.1 / 1, mid or microprice, quoting always or pulling in fast
-markets) on 48 seeded days of 2023; the luck gate from an earlier repo picks the best by Sharpe ratio.
-That pick, every setting and the pass rule were [pre-registered](runs/preregistration.md) before 30
+markets) on 48 seeded days of 2023; the rule fixed in the design takes the highest Sharpe ratio (the
+luck gate from an earlier repo). With every version losing, that is the steadiest loser: it ranked 11th of
+12 by mean on all three symbols. That pick, every setting and the pass rule were [pre-registered](runs/preregistration.md) before 30
 seeded days of January–March 2024 were read once.
 
 - **All twelve versions lose on 2023 days, on every symbol:** the gate fails for all three. The pick on
@@ -145,12 +146,16 @@ seeded days of January–March 2024 were read once.
 - **The check fails:** BTCUSDT −295.30 USDT a day and ETHUSDT −370.16 on the 2024 days, p 1.000 for both;
   TRBUSDT (beside) −103.34.
 - **Fees alone don't explain it:** with no maker fee the pick still loses 90.57 (BTCUSDT) and 114.69
-  (ETHUSDT) a day on the check days; breaking even on 2023 days needed a maker rebate of 0.0084%.
-- **Quoting less loses less:** the most risk-averse version that pulls its quotes in fast markets lost
+  (ETHUSDT) a day on the check days; breaking even on 2023 days needed a maker rebate of 0.0084%
+  (BTCUSDT), 0.0085% (ETHUSDT), 0.0135% (TRBUSDT).
+- **The most cautious version loses least:** risk aversion 1 with quotes pulled in fast markets lost
   least in 2023 and loses 31.22 (BTCUSDT), 37.17 (ETHUSDT) and 2.84 (TRBUSDT) a day in 2024.
-- **Faster helps, a little:** quotes live after 50 ms instead of 250 ms lose 101.59 instead of 122.49 on
-  BTCUSDT (2023 days); after 1 s, 188.35. The one-second decision clock itself is the bigger limit: real
-  makers requote within milliseconds.
+- **Latency moves the loss:** quotes live after 50 ms instead of 250 ms lose 101.59 instead of 122.49 a
+  day on BTCUSDT (2023 days); after 1 s, 188.35 (one run each, no error range). The one-second decision
+  clock is a limit of this backtest and was not varied.
+- **A review fix after the check:** fills were compared as floats, so a trade exactly at the quote could
+  count as through it. Comparing whole ticks moves the 2023 pick by under 0.6 USDT a day (BTCUSDT
+  −122.49 to −122.01); the check is kept as it ran.
 
 ## Quick start
 

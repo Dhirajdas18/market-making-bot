@@ -728,6 +728,21 @@ def checkview_report(out: Path) -> dict:
     return pr
 
 
+def tickfix_report(out: Path) -> dict:
+    """Effect of the whole-tick fill comparison (review fix) on the fit-zone days only: the
+    pre-registered check ran with the float comparison and is not recomputed."""
+    bt = json.loads((DOCS / "backtest.json").read_text())
+    days, pr = backtest.fit_days(), {}
+    for sym in bt["symbols"]:
+        st = bt["stats"][sym]
+        old = run_variants(sym, days, st["pull_level"], only=st["chosen"], grid=False)
+        new = run_variants(sym, days, st["pull_level"], only=st["chosen"], grid=True)
+        pr[f"{sym} {st['chosen']} (fit days)"] = (
+            f"float {old['pnl'].mean():+.2f} USDT/day, {old['fills'].mean():.0f} fills; whole "
+            f"ticks {new['pnl'].mean():+.2f}, {new['fills'].mean():.0f} fills")
+    return pr
+
+
 REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report,
                  "backtest": backtest_report, "check": check_report,
-                 "checkview": checkview_report}
+                 "checkview": checkview_report, "tickfix": tickfix_report}

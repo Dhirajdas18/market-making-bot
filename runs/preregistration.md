@@ -46,3 +46,13 @@ moving-block bootstrap p must be below 0.05:
 
 If the run crashes before printing anything, the code may be fixed and run again, with the fix committed and
 noted here.
+
+## Note after the run (review, 2026-11-29)
+- The run did not crash; `runs/check.json` is the only run.
+- **The pick ranks 11th of 12 by fit-zone mean** on all three symbols. With every variant losing, the
+  highest Sharpe favours the most variable loser. The rule was applied as written, and the smallest-loss
+  variant is reported beside it.
+- **Fills were compared as floats.** A quote computed as k·tick can sit one float step above the parsed
+  trade price, so a trade exactly at our bid counted as through it. The code now compares whole ticks.
+  On the fit-zone days the pick moves by under 0.6 USDT a day (`mm report tickfix`). The check is not
+  recomputed.

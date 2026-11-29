@@ -71,3 +71,37 @@ def test_draw_days_extends_the_sample_and_stays_in_zone():
     chk = backtest.check_days()
     assert len(chk) == 30 and all(binance.CHECK[0] <= d <= binance.CHECK[1] for d in chk)
     assert fit == backtest.fit_days() and chk == backtest.check_days()  # seeded
+
+
+def test_fill_test_compares_whole_ticks():
+    # 3 * 0.1 is 0.30000000000000004 in floats; a sell exactly at 0.3 is not *through* the bid
+    assert not engine.crosses(0.3, 3 * 0.1, 0.1, "bid", optimistic=False)
+    assert engine.crosses(0.2, 3 * 0.1, 0.1, "bid", optimistic=False)
+    assert engine.crosses(0.3, 3 * 0.1, 0.1, "bid", optimistic=True)
+    assert engine.crosses(0.3, 3 * 0.1, 0.1, "ask", optimistic=True)  # buy at our ask reaches it
+    assert not engine.crosses(np.inf, 3 * 0.1, 0.1, "bid", optimistic=True)
+
+
+def test_short_side_and_flatten_buy_at_ask():
+    s = _steps(20)
+    s.loc[10, "hi_buy"] = 1e9  # one sell fill at our ask
+    r = engine.run_day(s, BASE, funding=[(15_000, 0.001)], record=True)
+    units = 100.0 / 100.05
+    ask = r["fill_prices"][0]
+    want = ask * units * (1 - 0.0002) + units * 100.05 * 0.001 - 100.1 * units * (1 + 0.0005)
+    assert r["end_q"] == -1 and r["pnl"] == pytest.approx(want)  # short receives positive funding
+
+
+def test_quotes_sit_on_the_grid_and_never_cross():
+    s = _steps(20)
+    r = engine.run_day(s, dict(BASE, gamma=50.0), funding=[], record=True)  # still post-only
+    b = [x for x in r["bid_path"] if x == x]
+    assert b and all(abs(x / 0.1 - round(x / 0.1)) < 1e-6 for x in b)
+    assert all(x <= 100.1 - 0.1 + 1e-9 for x in b)
+
+
+def test_pull_stops_quoting_in_fast_markets():
+    s = _steps(80)
+    s.loc[40:, "ret"] = 0.01  # 100 bp a second
+    r = engine.run_day(s, dict(BASE, pull=True, pull_level=50.0), funding=[], record=True)
+    assert all(x == x for x in r["bid_path"][10:39]) and all(x != x for x in r["bid_path"][45:])
