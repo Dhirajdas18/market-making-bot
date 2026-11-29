@@ -18,7 +18,7 @@ def _cases():
     rng = np.random.default_rng(7)
     return [{"s0": 100.0, "T": 1.0, "dt": 0.005, "sigma": float(rng.uniform(0.5, 3)),
              "k": float(rng.uniform(0.5, 3)), "A": float(rng.uniform(50, 200)),
-             "gamma": float(rng.choice([0.01, 0.1, 0.5, 1.0])), "q_max": int(rng.integers(2, 11)),
+             "gamma": float(rng.choice([0.01, 0.1, 0.5, 1.0])), "q_max": int(rng.integers(2, 31)),
              "seed": int(rng.integers(1, 2**31))} for _ in range(20)]
 
 
@@ -58,3 +58,14 @@ def test_one_path_simulation_matches_python(strategy):
     for c, prof in zip(cases, js, strict=True):
         u = sim.mulberry32(c["seed"], sim.steps(c) * 2 * 3).reshape(sim.steps(c), 2, 3)
         assert np.allclose(prof, sim.simulate(strategy, c, u)["profit"], rtol=0, atol=1e-6)
+
+
+def test_lab_rejects_bad_inputs():
+    bad = [{"q_max": 2.5}, {"q_max": 0}, {"q_max": 31}, {"gamma": -1}, {"sigma": float("nan")}]
+    base = {"gamma": 0.1, "sigma": 2, "k": 1.5, "A": 140, "q_max": 10, "seed": 7}
+    js = _node(f"const MM = require({json.dumps(str(LAB))}); const B = {json.dumps(base)};"
+               f"const X = {json.dumps(bad).replace('NaN', 'null')};"
+               "console.log(JSON.stringify([MM.validParams(B),"
+               " ...X.map((x) => MM.validParams(Object.assign({}, B, x,"
+               " x.sigma === null ? {sigma: NaN} : {})))]));")
+    assert js == [True, False, False, False, False, False]

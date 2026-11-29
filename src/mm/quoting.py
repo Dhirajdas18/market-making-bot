@@ -25,6 +25,30 @@ def as_quotes(s, q, gamma, sigma, tau, k):
     return r - half, r + half
 
 
+def _expm_ones(diag: np.ndarray, off: float) -> np.ndarray:
+    """exp(B)·1 for B tridiagonal (diag, constant off-diagonal >= 0), up to one positive factor.
+
+    Scaling and squaring of a Taylor series, rescaled between squarings so tiny entries keep their
+    relative precision (an eigen-decomposition loses them at wide inventory caps). The lab's JS
+    does the same steps.
+    """
+    n = len(diag)
+    b = np.diag(diag) + off * (np.eye(n, k=1) + np.eye(n, k=-1))
+    norm = np.max(np.abs(diag) + 2 * off)
+    sq = max(0, int(np.ceil(np.log2(norm))) + 1) if norm > 0 else 0
+    bs = b * 2.0**-sq
+    e, term = np.eye(n), np.eye(n)
+    for m in range(1, 21):
+        term = term @ bs / m
+        e = e + term
+    for _ in range(sq):
+        e = e @ e
+        big = e.max()
+        if big > 1e100 or big < 1e-100:
+            e = e / big
+    return e.sum(axis=1)
+
+
 def glft_exact(q_max: int, gamma, sigma, A, k, tau) -> tuple[np.ndarray, np.ndarray]:
     """GLFT optimal bid and ask distances from the mid for q = −Q..Q, with τ left to the horizon.
 
@@ -33,9 +57,7 @@ def glft_exact(q_max: int, gamma, sigma, A, k, tau) -> tuple[np.ndarray, np.ndar
     q = np.arange(-q_max, q_max + 1)
     alpha = k * gamma * sigma**2 / 2
     eta = A * (1 + gamma / k) ** -(1 + k / gamma)
-    m = np.diag(alpha * q.astype(float) ** 2) - eta * (np.eye(len(q), k=1) + np.eye(len(q), k=-1))
-    lam, vec = np.linalg.eigh(m)
-    v = vec @ (np.exp(-(lam - lam.min()) * tau) * (vec.T @ np.ones(len(q))))  # scaled: ratios only
+    v = _expm_ones(-alpha * q.astype(float) ** 2 * tau, eta * tau)
     base = np.log1p(gamma / k) / gamma
     lv = np.log(v)
     bid = np.full(len(q), np.inf)

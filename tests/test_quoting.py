@@ -37,3 +37,12 @@ def test_glft_exact_approaches_closed_form_near_zero():
     db, da = quoting.glft_exact(Q, 0.1, 2.0, 140, 1.5, tau=50.0)
     ab, aa = quoting.glft_approx(0, 0.1, 2.0, 140, 1.5)
     assert db[Q] == pytest.approx(ab, rel=0.10) and da[Q] == pytest.approx(aa, rel=0.10)
+
+
+@pytest.mark.parametrize("Q, gamma, sigma, A, k",
+                         [(30, 1.0, 2.0, 140, 1.5), (30, 0.1, 5.0, 10, 0.3)])
+def test_glft_exact_stays_accurate_at_large_caps(Q, gamma, sigma, A, k):
+    db, da = quoting.glft_exact(Q, gamma, sigma, A, k, tau=1.0)
+    assert np.all(np.isfinite(db[:-1])) and np.all(np.isfinite(da[1:]))
+    assert np.all(np.diff(db[:-1]) > 0) and np.all(np.diff(da[1:]) < 0)
+    assert np.allclose(db[:-1], da[1:][::-1], rtol=1e-9)

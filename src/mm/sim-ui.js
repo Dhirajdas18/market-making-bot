@@ -20,8 +20,9 @@
   }
   function run() {
     const p = params(), n = +$("p-n").value, seed = +$("p-seed").value;
-    if (![p.gamma, p.sigma, p.k, p.A, p.q_max, seed].every((x) => isFinite(x) && x > 0)) {
-      $("sim-status").textContent = "Every input must be a positive number."; return;
+    if (!MM.validParams(Object.assign({ seed }, p))) {
+      $("sim-status").textContent = "Every input must be a positive number, and the inventory cap a whole number from 1 to 30.";
+      return;
     }
     $("sim-status").textContent = "Running…";
     setTimeout(() => {

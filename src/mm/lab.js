@@ -86,6 +86,11 @@ const MM = (() => {
     const profit = Array.from(cash, (c, j) => c + q[j] * s[j]);
     return { profit, finalQ: Array.from(q), path };
   }
-  return { mulberry32, asSpread, asQuotes, glftExact, simulate };
+  // Inputs the simulator accepts: positive finite numbers, an integer inventory cap of 1 to 30.
+  function validParams(p) {
+    const pos = ["gamma", "sigma", "k", "A", "seed"].every((key) => Number.isFinite(p[key]) && p[key] > 0);
+    return pos && Number.isInteger(p.q_max) && p.q_max >= 1 && p.q_max <= 30;
+  }
+  return { mulberry32, asSpread, asQuotes, glftExact, simulate, validParams };
 })();
 if (typeof module !== "undefined") module.exports = MM;

@@ -348,6 +348,11 @@ def model_report(out: Path) -> dict:
     pr["bid distance below mid by inventory (gamma 0.1, tau 0.5)"] = "; ".join(
         f"q {q:+d}: AS {a:+.2f}, GLFT {g:+.2f}"
         for q, a, g in zip(curves["q"], curves["as_bid"], curves["glft_bid"], strict=True))
+    for gm in (0.1, 1.0):
+        eb, _ = quoting.glft_exact(10, gm, 2.0, 140, 1.5, tau=0.5)
+        ab_, _ = quoting.glft_approx(qs, gm, 2.0, 140, 1.5)
+        pr[f"GLFT closed form vs exact, q -6..6, tau 0.5, gamma {gm:g}"] = (
+            f"largest bid gap {np.max(np.abs(eb[qs + 10] / ab_ - 1)):.1%}")
     pr["GLFT exact vs approx, q=0, tau 50"] = (f"bid distance {gap['exact_bid']:.3f} vs "
                                                f"{gap['approx_bid']:.3f} ({gap['rel']:+.1%})")
     return pr
@@ -364,8 +369,7 @@ def _model_charts(out: Path, runs: dict, curves: dict) -> None:
     ax.set_xlabel("Profit at the end of the day")
     ax.set_ylabel("Simulated days")
     ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False)
-    ax.set_title("Same market and spread: leaning on inventory narrows the range",
-                 loc="left")
+    ax.set_title("Same market (γ 0.1): leaning on inventory narrows the range", loc="left")
     fig.tight_layout()
     plots.save(fig, out, "profit")
 
