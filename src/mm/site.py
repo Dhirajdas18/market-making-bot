@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import math
 import re
 from pathlib import Path
 from string import Template
@@ -24,6 +25,8 @@ SIMUI = (HERE / "sim-ui.js").read_text(encoding="utf-8")
 FILLSJS = (HERE / "fills.js").read_text(encoding="utf-8")
 FILLS = Template((HERE / "fills.html").read_text(encoding="utf-8"))
 BTJS = (HERE / "bt.js").read_text(encoding="utf-8")
+COSTSJS = (HERE / "costs.js").read_text(encoding="utf-8")
+COSTS = Template((HERE / "costs.html").read_text(encoding="utf-8"))
 BT = Template((HERE / "backtest.html").read_text(encoding="utf-8"))
 SIM = Template((HERE / "sim.html").read_text(encoding="utf-8"))
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
@@ -172,7 +175,22 @@ def backtest_section(d: dict) -> str:
                          checkhtml=checkhtml, data=json.dumps(data), js=BTJS)
 
 
+def costs_section(d: dict) -> str:
+    if "estimators" not in d or "nse" not in d:
+        return '<p class="note">The cost estimates are being built.</p>'
+    e, n = d["estimators"], d["nse"]
+    miss = "; ".join(f"{name} ×{math.exp(e['score'][k]['median_abs_log']):.1f}"
+                     for k, name in (("cs", "Corwin–Schultz"), ("ar", "Abdi–Ranaldo"),
+                                     ("roll", "Roll")) if e["score"][k].get("median_abs_log"))
+    data = {"months": [{k: r[k] for k in ("symbol", "month", "truth", "roll", "cs", "ar")}
+                       for r in e["months"]], "yearly": n["yearly"], "flat": n["flat_bp"]}
+    return COSTS.substitute(days=6, miss=miss + ".", y=f"{n['y']:.2f}", data=json.dumps(data),
+                            js=COSTSJS)
+
+
 SECTIONS = [
+    ("Trading costs", "Spreads estimated from daily bars, scored against real Binance quotes, "
+     "then applied to NSE stocks. Research only, not investment advice.", costs_section),
     ("Backtest", "The quoting model on real Binance ticks with fees, and its once-only check. "
      "Research only, not investment advice.", backtest_section),
     ("Quoting simulator", "Avellaneda–Stoikov, symmetric and GLFT quoting on a simulated "

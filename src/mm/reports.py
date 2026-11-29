@@ -9,7 +9,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from mm import backtest, binance, engine, fills, gate, micro, plots, quoting, sim, steps, symbols
+from mm import (
+    backtest,
+    binance,
+    costs_xs,
+    engine,
+    fills,
+    gate,
+    micro,
+    plots,
+    quoting,
+    sim,
+    steps,
+    symbols,
+)
 
 DOCS = Path("docs/data")
 
@@ -819,7 +832,156 @@ def _live_chart(out: Path, rows: list) -> None:
     plots.save(fig, out, "live")
 
 
+def sqrt_orders() -> pd.DataFrame:
+    """Topic-1 aggressor orders with Q/ADV and that month's daily volatility (ADV = median daily
+    quote volume of the month)."""
+    thin, _, _ = thin_symbol()
+    rows = []
+    for sym in [*symbols.MAJORS, thin]:
+        for d in binance.sample_days():
+            b = binance.daily_bars(sym, d.isoformat()[:7])
+            sig = float(np.std(np.diff(np.log(b["close"].to_numpy(float))), ddof=1))
+            o = day_stats(sym, d)[1]
+            adv = b["quote_volume"].median()
+            rows.append(pd.DataFrame({"symbol": sym, "x": o["notional"] / adv, "sigma_d": sig,
+                                      "imp": o["imp60"]}))
+    return pd.concat(rows, ignore_index=True)
+
+
+def estimators_report(out: Path) -> dict:
+    """Daily-bar spread estimators scored against true Binance quoted spreads; square-root impact
+    fitted on aggressor orders."""
+    truth = costs_xs.cross_section()
+    months = costs_xs.binance_months(truth)
+    sc = costs_xs.score(months)
+    so = sqrt_orders()
+    fits = {s: costs_xs.fit_sqrt(g) for s, g in so.groupby("symbol")}
+    pooled = costs_xs.fit_sqrt(so)
+    payload = {"months": months.to_dict("records"), "score": sc,
+               "sqrt": {s: {k: v for k, v in f.items() if k != "bins"} for s, f in fits.items()},
+               "sqrt_pooled": {k: v for k, v in pooled.items() if k != "bins"},
+               "sqrt_bins": pooled["bins"].to_dict("records")}
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "estimators.json").write_text(json.dumps(_nulls(payload)))
+    _estimator_charts(out, months, pooled)
+    pr = {"sample": f"{months['symbol'].nunique()} symbols, {len(months)} symbol-months, "
+                    f"{len(truth)} days with quotes (of {len(costs_xs.plan())} planned)",
+          "true spread (bp)": f"median {months['truth'].median():.2f}, range "
+                              f"{months['truth'].min():.2f} to {months['truth'].max():.2f}",
+          "truth noise": f"median day-to-day sd {months['truth_sd'].median():.2f} bp"}
+    names = {"roll": "Roll", "cs": "Corwin-Schultz", "ar": "Abdi-Ranaldo", "amihud": "Amihud"}
+    for k, r in sc.items():
+        line = f"rank corr {r['spearman']:.2f}, zero {r['zero_share']:.0%}"
+        if "median_ratio" in r:
+            line += (f", estimate/truth median {r['median_ratio']:.2f}, median error "
+                     f"x{np.exp(r['median_abs_log']):.2f}")
+        line += (", calibrated on other half: median error "
+                 f"x{np.exp(r['calibrated_median_abs_log']):.2f}")
+        pr[names[k]] = line
+    for s, f in fits.items():
+        pr[f"sqrt law {s}"] = (f"slope {f['slope']:.2f} (law 0.5), Y {f['y']:.2f}, "
+                               f"{f['orders']:,} orders")
+    pr["sqrt law pooled"] = f"slope {pooled['slope']:.2f}, Y {pooled['y']:.2f}"
+    return pr
+
+
+def _estimator_charts(out: Path, months: pd.DataFrame, pooled: dict) -> None:
+    c = plots.SERIES
+    fig, axes = plt.subplots(1, 3, figsize=(11, 4), sharey=True)
+    for ax, (k, name) in zip(axes, (("roll", "Roll"), ("cs", "Corwin-Schultz"),
+                                    ("ar", "Abdi-Ranaldo")), strict=True):
+        m = months[months[k] > 0]
+        ax.scatter(m[k], m["truth"], s=14, color=c[0], alpha=0.8)
+        lim = [0.1, 300]
+        ax.plot(lim, lim, color=plots.MUTED, lw=1, ls="--")
+        ax.set_xscale("log"), ax.set_yscale("log"), ax.set_xlim(lim), ax.set_ylim(0.1, 100)
+        ax.set_xlabel(f"{name} estimate (bp)")
+        ax.set_title(f"{name}: {len(months) - len(m)} at 0", loc="left", fontsize=10)
+    axes[0].set_ylabel("true quoted spread (bp)")
+    fig.suptitle("Daily-bar estimates against the true spread (Binance symbol-months)", x=0.01,
+                 ha="left")
+    fig.tight_layout()
+    plots.save(fig, out, "estimators")
+
+
+FLAT_BP = 5.0  # the reference model's flat cost: 0.05% a side
+
+
+def nse_report(out: Path) -> dict:
+    """The scored estimators applied to the NSE lake's top 200 (point-in-time, to 2025-11-26):
+    per stock-month table saved locally, aggregates printed. Y and the Corwin-Schultz calibration
+    come from `mm report estimators` (Binance); their transfer to NSE is untested."""
+    est = json.loads((DOCS / "estimators.json").read_text())
+    y = est["sqrt_pooled"]["y"]
+    m = pd.DataFrame(est["months"])
+    m = m[m["cs"] > 0]
+    slope, icpt = np.polyfit(np.log(m["cs"]), np.log(m["truth"]), 1)
+    uni = pd.read_parquet(costs_xs.lake_dir() / "universe.parquet")
+    t = costs_xs.nse_costs(costs_xs.nse_bars(), uni, y=y)
+    t["cs_cal"] = np.where(t["cs"] > 0, np.exp(icpt + slope * np.log(t["cs"].clip(lower=1e-9))),
+                           np.nan)
+    t["year"] = t["month"].str[:4]
+    path = costs_xs.derived() / "nse_costs.parquet"
+    t.to_parquet(path, index=False)
+    members = uni[(uni["date"] <= costs_xs.LAKE_END) & (uni["rank"] <= 200)]
+    last = members.groupby(members["date"].dt.to_period("M"))["date"].transform("max")
+    n_members = int((members["date"] == last).sum())
+    yearly = t.groupby("year").agg(roll=("roll", "median"), cs=("cs", "median"),
+                                   ar=("ar", "median"), cs_cal=("cs_cal", "median"),
+                                   imp1=("impact_100000", "median"),
+                                   imp10=("impact_1000000", "median"),
+                                   adv=("adv", "median")).reset_index()
+    tiers = pd.qcut(t["rank"], [0, 0.25, 0.5, 0.75, 1.0], labels=["1-50", "51-100", "101-150",
+                                                                    "151-200"])
+    by_tier = t.groupby(tiers, observed=True).agg(
+        imp1=("impact_100000", "median"), imp10=("impact_1000000", "median"),
+        cs=("cs", "median"), cs_cal=("cs_cal", "median")).reset_index(names="tier")
+    payload = {"y": y, "cs_cal": [float(icpt), float(slope)], "yearly": yearly.to_dict("records"),
+               "tiers": by_tier.astype({"tier": str}).to_dict("records"), "flat_bp": FLAT_BP}
+    (DOCS / "nse.json").write_text(json.dumps(_nulls(payload)))
+    _nse_chart(out, yearly)
+    pr = {"stock-months": f"{len(t):,} of {n_members:,} top-200 member-months had 10+ days of bars "
+                          f"({t['month'].min()} to {t['month'].max()}); table -> {path}",
+          "Y (square-root law, from Binance)": f"{y:.2f}",
+          "medians, all stock-months (bp)": (
+              f"Roll {t['roll'].median():.1f} (zero {np.mean(t['roll'] <= 0):.0%}), "
+              f"Corwin-Schultz {t['cs'].median():.1f} (zero {np.mean(t['cs'] <= 0):.0%}), "
+              f"Abdi-Ranaldo {t['ar'].median():.1f} (zero {np.mean(t['ar'] <= 0):.0%}), "
+              f"Corwin-Schultz calibrated on Binance {t['cs_cal'].median():.1f}"),
+          "impact at the open (bp)": (
+              f"1 lakh order median {t['impact_100000'].median():.1f} "
+              f"(above the flat {FLAT_BP:g} in {np.mean(t['impact_100000'] > FLAT_BP):.0%}); "
+              f"10 lakh {t['impact_1000000'].median():.1f} "
+              f"(above {np.mean(t['impact_1000000'] > FLAT_BP):.0%})")}
+    for _, r in by_tier.iterrows():
+        pr[f"rank {r['tier']}"] = (f"impact 1 lakh {r['imp1']:.1f}, 10 lakh {r['imp10']:.1f}; "
+                                   f"CS {r['cs']:.1f}, calibrated {r['cs_cal']:.1f}")
+    for _, r in yearly.iterrows():
+        pr[f"year {r['year']}"] = (f"impact 1 lakh {r['imp1']:.1f}, 10 lakh {r['imp10']:.1f}, "
+                                   f"CS calibrated {r['cs_cal']:.1f}, median ADV "
+                                   f"{r['adv'] / 1e7:.0f} cr")
+    return pr
+
+
+def _nse_chart(out: Path, yearly: pd.DataFrame) -> None:
+    c = plots.SERIES
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    x = yearly["year"].astype(int).to_numpy()
+    for col, label, color in (("imp1", "impact, 1 lakh order", c[0]),
+                              ("imp10", "impact, 10 lakh order", c[1]),
+                              ("cs_cal", "spread, Corwin-Schultz calibrated", c[2])):
+        ax.plot(x, yearly[col], color=color, lw=2)
+        plots.label_line_end(ax, x[-1], float(yearly[col].iloc[-1]), label, color)
+    ax.axhline(FLAT_BP, color=plots.MUTED, lw=1, ls="--")
+    ax.text(x[0], FLAT_BP + 0.4, "flat cost 0.05%", color=plots.TEXT_2, fontsize=9)
+    ax.set_ylabel("bp of the order, median stock-month")
+    ax.set_title("Estimated cost of a trade, NSE top 200", loc="left")
+    fig.tight_layout()
+    plots.save(fig, out, "nse")
+
+
 REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report,
                  "backtest": backtest_report, "check": check_report,
                  "checkview": checkview_report, "tickfix": tickfix_report,
-                 "live": live_report}
+                 "live": live_report, "estimators": estimators_report,
+                 "nse": nse_report}

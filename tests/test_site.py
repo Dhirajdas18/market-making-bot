@@ -82,3 +82,18 @@ def test_backtest_section_shows_live_rows():
     html = build_html({"backtest": {"symbols": ["BTCUSDT"], "stats": {"BTCUSDT": st}},
                        "live": {"rows": rows}})
     assert 'id="c-bt-live"' in html and "1.0 hours in all" in html
+
+
+def test_costs_section_has_both_charts_and_valid_json():
+    import json
+    import re
+
+    from mm.site import costs_section
+    months = [{"symbol": "AUSDT", "month": "2023-10", "truth": 1.0, "roll": 0.0, "cs": 2.0,
+               "ar": 1.5}]
+    sc = {k: {"spearman": 0.5, "median_abs_log": 0.7} for k in ("roll", "cs", "ar")}
+    nse = {"y": 2.4, "yearly": [{"year": "2024", "imp1": 5.0, "imp10": 15.0, "cs_cal": 3.0}],
+           "flat_bp": 5.0}
+    html = costs_section({"estimators": {"months": months, "score": sc}, "nse": nse})
+    assert 'id="c-est"' in html and 'id="c-nse"' in html and "$" not in html.split("<script>")[0]
+    json.loads(re.search(r'id="mm-costs" type="application/json">(.*?)</script>', html).group(1))
