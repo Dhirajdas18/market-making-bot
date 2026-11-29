@@ -33,3 +33,14 @@ def test_micro_section_has_every_chart_and_valid_json():
     blob = re.search(pat, html).group(1)
     assert json.loads(blob)["symbols"][2] == "XUSDT"
     assert "XUSDT is the thinner symbol" in html.replace("\n", " ")
+
+
+def test_sim_section_embeds_model_and_scripts():
+    rows = [{"gamma": 0.1, "strategy": s, "spread": 1.49, "profit": 65.0, "sd_profit": 6.6,
+             "final_q": 0.0, "sd_q": 2.9, "fills": 97.0,
+             "paper": [1.49, 65.0, 6.6, 0.08, 2.9] if s != "glft" else None}
+            for s in ("inventory", "symmetric", "glft")]
+    html = build_html({"model": {"n": 10_000, "rows": rows, "glft_gap": {"rel": 0.001}}})
+    for cid in ("c-sim-path", "c-sim-hist", "c-paper", "sim-run", "mm-model"):
+        assert f'id="{cid}"' in html
+    assert "const MM =" in html and "10,000 simulated days" in html.replace("\n", " ")

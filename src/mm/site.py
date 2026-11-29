@@ -17,6 +17,9 @@ ICON = (
 )
 HERE = Path(__file__).parent
 CHARTS = (HERE / "charts.js").read_text(encoding="utf-8")
+LABJS = (HERE / "lab.js").read_text(encoding="utf-8")
+SIMUI = (HERE / "sim-ui.js").read_text(encoding="utf-8")
+SIM = Template((HERE / "sim.html").read_text(encoding="utf-8"))
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/market-making-bot"
 
@@ -84,7 +87,25 @@ def charts_js(m: dict) -> str:
             "<script>\n" + CHARTS + "</script>")
 
 
+def sim_section(d: dict) -> str:
+    if "model" not in d:
+        return '<p class="note">The simulator is being built.</p>'
+    m = d["model"]
+    g = m["glft_gap"]
+    rows = "".join(
+        f'<tr><th scope="row">γ {r["gamma"]:g}, {r["strategy"]}</th><td>{r["spread"]:.2f}</td>'
+        f'<td>{r["profit"]:.1f}</td><td>{r["sd_profit"]:.1f}</td>'
+        + (f'<td>{r["paper"][1]:.1f}</td><td>{r["paper"][2]:.1f}</td>' if r["paper"] else
+           "<td>–</td><td>–</td>") + "</tr>" for r in m["rows"])
+    opt = lambda v, sel: f'<option{" selected" if sel else ""}>{v}</option>'  # noqa: E731
+    gam = "".join(opt(v, v == "0.1") for v in ("0.01", "0.1", "0.5", "1"))
+    return SIM.substitute(gam=gam, rows=rows, n=f"{m['n']:,}", gap=f"{abs(g['rel']):.1%}",
+                          data=json.dumps({"rows": m["rows"]}), labjs=LABJS, simui=SIMUI)
+
+
 SECTIONS = [
+    ("Quoting simulator", "Avellaneda–Stoikov, symmetric and GLFT quoting on a simulated "
+     "market, run in your browser. Research only, not investment advice.", sim_section),
     ("What a quote faces", "Spreads, fills and adverse selection on Binance futures ticks. "
      "Research only, not investment advice.", micro_section),
 ]

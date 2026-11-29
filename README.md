@@ -8,12 +8,13 @@ selection), Avellaneda–Stoikov quoting with a fill model scored against realit
 trade really costs, carried over to a daily NSE stock model. (Binance public tick files, kept locally; only
 derived results are committed. The code never places an order.)
 
-**Live lab: [dhirajdas18.github.io/market-making-bot](https://dhirajdas18.github.io/market-making-bot/)**
+**Live lab: [dhirajdas18.github.io/market-making-bot](https://dhirajdas18.github.io/market-making-bot/)**, run
+the quoting simulator with your own settings and explore the tick-data measurements.
 
 ## Features
 
 - [x] Tick data and microstructure: spreads, trade signs, adverse selection
-- [ ] Avellaneda–Stoikov quoting from scratch, checked on a simulated market
+- [x] Avellaneda–Stoikov quoting from scratch, checked on a simulated market
 - [ ] A fill model with queue position, scored on real ticks
 - [ ] The backtest with dated fees and funding, and its once-only check
 - [ ] A live paper bot on the exchange stream
@@ -58,11 +59,39 @@ of the 27 with data). Each taker order is set against the last quote stamped bef
   quoted 0.037 and effective 1.24 (medians of days); on these markets it tracks neither. It is fed
   every fill, so one big order stepping through price levels pulls it down.
 
+### 2. Leaning on inventory halves the risk; the exact model also keeps the profit
+
+<table><tr>
+<td><a href="docs/img/profit.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/profit.png"><img src="docs/img/profit.gif" alt="Profit across 10,000 simulated days for Avellaneda-Stoikov, symmetric and GLFT quoting"></picture></a></td>
+<td><a href="docs/img/lean.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/lean.png"><img src="docs/img/lean.gif" alt="Bid distance below the mid against inventory for Avellaneda-Stoikov and GLFT"></picture></a></td>
+</tr></table>
+
+Avellaneda–Stoikov (2008) and Guéant–Lehalle–Fernandez-Tapia (2013, "GLFT") built from scratch and run
+on the paper's simulated market: the mid takes ±σ√dt steps, a quote δ from the mid fills with
+probability A·e<sup>−kδ</sup>·dt (σ 2, k 1.5, A 140, 200 steps a day). 10,000 days per setting, the same
+random numbers for every strategy. GLFT is solved exactly (an eigen-decomposition) with inventory capped
+at ±10; the in-browser simulator runs the same steps in JavaScript, checked against Python in CI.
+
+- **The paper reproduces:** at risk aversion γ 0.1 the inventory strategy makes 64.8 ± 6.5 a day
+  (paper 65.0 ± 6.6); quoting the same spread symmetrically makes 68.2 ± 13.3 (paper 68.4 ± 12.7).
+  All six rows of the paper's three tables match.
+- **The lean costs a little profit and cuts the swings:** profit ±6.5 against ±13.3, and end-of-day
+  inventory ±2.9 units against ±8.4.
+- **The approximate model overreacts:** short 4 units at half a day left, Avellaneda–Stoikov bids
+  0.05 above the mid, crossing the market; GLFT still bids 0.46 below it.
+- **At high risk aversion the gap is large:** at γ 1, Avellaneda–Stoikov widens to a 3.03 spread and
+  makes 31.5 ± 4.9; exact GLFT quotes 1.21 and makes 63.9 ± 5.6 with about the same inventory swings (±1.7 against ±1.6).
+- **The closed-form shortcut is enough:** over a long horizon GLFT's formula is within 0.1% of the
+  exact solution near zero inventory.
+
+<p align="center"><a href="docs/img/path.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/path.png"><img src="docs/img/path.gif" alt="One simulated day: mid, bid and ask with inventory below"></picture></a></p>
+
 ## Quick start
 
 ```bash
 uv sync
 uv run mm report micro   # downloads the sample days into MM_DATA_DIR (default data/binance)
+uv run mm report model   # topics: micro, model
 uv run python scripts/build_site.py  # site/index.html from docs/data
 uv run pytest
 ```
@@ -73,6 +102,11 @@ uv run pytest
   trades; the seeded sample days.
 - `src/mm/micro.py`: quoted, effective and realised spread, the mid's move after a trade, taker orders
   rebuilt from same-millisecond fills, crossed-book cleaning, Roll's estimate.
+- `src/mm/quoting.py`: Avellaneda–Stoikov reservation price and spread; GLFT exact (eigen-decomposition)
+  and closed-form quotes.
+- `src/mm/sim.py`: the simulated market (paper's procedure) with injectable random numbers; mulberry32.
+- `src/mm/lab.js`, `sim-ui.js`: the same quotes and simulator in the browser (checked against Python
+  in node).
 - `src/mm/symbols.py`: tick sizes from the price grid, the volume ranking and the thin-symbol rule.
 - `src/mm/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
 - Conventions: spreads in basis points of the mid; a trade's quote is the last one stamped strictly

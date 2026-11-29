@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from mm import binance, micro, plots, symbols
+from mm import binance, micro, plots, quoting, sim, symbols
 
 DOCS = Path("docs/data")
 
@@ -294,4 +294,110 @@ def _micro_charts(out: Path, d: dict) -> None:
     plots.save(fig, out, "roll")
 
 
-REPORTS: dict = {"micro": micro_report}
+PAPER_TABLES = {  # Avellaneda-Stoikov 2008, Tables 1-3: spread, profit, sd profit, final q, sd q
+    (0.1, "inventory"): (1.49, 65.0, 6.6, 0.08, 2.9),
+    (0.1, "symmetric"): (1.49, 68.4, 12.7, 0.26, 8.4),
+    (0.01, "inventory"): (1.35, 68.6, 8.7, 0.12, 5.1),
+    (0.01, "symmetric"): (1.35, 68.8, 12.8, 0.09, 8.7),
+    (1.0, "inventory"): (3.02, 31.4, 5.0, 0.02, 1.7),
+    (1.0, "symmetric"): (3.02, 44.0, 11.0, 0.00, 5.1),
+}
+N_MODEL = 10_000
+
+
+def model_report(out: Path) -> dict:
+    rows, runs = [], {}
+    for g in (0.01, 0.1, 1.0):
+        p = dict(sim.PAPER, gamma=g)
+        u = np.random.default_rng(20261129).random((sim.steps(p), N_MODEL, 3))
+        for st in sim.STRATEGIES:
+            r = sim.simulate(st, p, u)  # same randomness for every strategy: a paired comparison
+            runs[(g, st)] = r
+            rows.append({"gamma": g, "strategy": st, "spread": r["spread"],
+                         "profit": float(r["profit"].mean()), "sd_profit": float(r["profit"].std()),
+                         "final_q": float(r["final_q"].mean()), "sd_q": float(r["final_q"].std()),
+                         "fills": float(r["fills"].mean()),
+                         "paper": PAPER_TABLES.get((g, st))})
+    Q = 20
+    db, da = quoting.glft_exact(Q, 0.1, 2.0, 140, 1.5, tau=50.0)
+    ab, aa = quoting.glft_approx(0, 0.1, 2.0, 140, 1.5)
+    gap = {"exact_bid": float(db[Q]), "approx_bid": float(ab), "rel": float(db[Q] / ab - 1)}
+    qs = np.arange(-6, 7)
+    ex_b, ex_a = quoting.glft_exact(10, 0.1, 2.0, 140, 1.5, tau=0.5)
+    ap_b, ap_a = quoting.glft_approx(qs, 0.1, 2.0, 140, 1.5)
+    as_b = -(np.array(quoting.as_quotes(0.0, qs, 0.1, 2.0, 0.5, 1.5))[0])
+    curves = {"q": qs.tolist(), "as_bid": as_b.tolist(), "glft_bid": ex_b[qs + 10].tolist(),
+              "approx_bid": np.asarray(ap_b).tolist()}
+    hist = {st: np.round(runs[(0.1, st)]["profit"], 2).tolist()[:3000] for st in sim.STRATEGIES}
+    payload = {"n": N_MODEL, "params": sim.PAPER, "rows": rows, "glft_gap": gap, "curves": curves,
+               "hist": hist}
+    DOCS.mkdir(parents=True, exist_ok=True)
+    (DOCS / "model.json").write_text(json.dumps(_nulls(payload)))
+    _model_charts(out, runs, curves)
+    pr = {"paths": f"{N_MODEL:,} per row, same random numbers for each strategy",
+          "params": "s0 100, T 1, sigma 2, dt 0.005, k 1.5, A 140, GLFT Q 10"}
+    for r in rows:
+        ppr = r["paper"]
+        paper = (f" | paper {ppr[0]:.2f} {ppr[1]:.1f} ±{ppr[2]:.1f} q {ppr[3]:+.2f} ±{ppr[4]:.1f}"
+                 if ppr else "")
+        pr[f"gamma {r['gamma']:g} {r['strategy']}"] = (
+            f"spread {r['spread']:.2f}, profit {r['profit']:.1f} ±{r['sd_profit']:.1f}, "
+            f"final q {r['final_q']:+.2f} ±{r['sd_q']:.1f}, fills {r['fills']:.0f}{paper}")
+        ratio = r["profit"] / r["sd_profit"]
+        pr[f"gamma {r['gamma']:g} {r['strategy']} profit/sd"] = f"{ratio:.1f}"
+    pr["bid distance below mid by inventory (gamma 0.1, tau 0.5)"] = "; ".join(
+        f"q {q:+d}: AS {a:+.2f}, GLFT {g:+.2f}"
+        for q, a, g in zip(curves["q"], curves["as_bid"], curves["glft_bid"], strict=True))
+    pr["GLFT exact vs approx, q=0, tau 50"] = (f"bid distance {gap['exact_bid']:.3f} vs "
+                                               f"{gap['approx_bid']:.3f} ({gap['rel']:+.1%})")
+    return pr
+
+
+def _model_charts(out: Path, runs: dict, curves: dict) -> None:
+    c = plots.SERIES
+    names = {"inventory": "Avellaneda-Stoikov", "symmetric": "symmetric", "glft": "GLFT (exact)"}
+    fig, ax = plt.subplots(figsize=(8, 4.4))
+    bins = np.linspace(20, 110, 61)
+    for st, col in zip(sim.STRATEGIES, (c[0], c[1], c[2]), strict=True):
+        ax.hist(runs[(0.1, st)]["profit"], bins=bins, histtype="step", lw=2, color=col,
+                label=names[st])
+    ax.set_xlabel("Profit at the end of the day")
+    ax.set_ylabel("Simulated days")
+    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False)
+    ax.set_title("Same market and spread: leaning on inventory narrows the range",
+                 loc="left")
+    fig.tight_layout()
+    plots.save(fig, out, "profit")
+
+    r = runs[(0.1, "inventory")]["path"]
+    t = np.arange(len(r["s"])) * sim.PAPER["dt"]
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(8, 5.6), sharex=True,
+                                 gridspec_kw={"height_ratios": [2, 1]})
+    a1.plot(t, r["ask"], color=c[1], lw=1.2, label="ask")
+    a1.plot(t, r["s"], color=plots.TEXT, lw=1.5, label="mid")
+    a1.plot(t, r["bid"], color=c[0], lw=1.2, label="bid")
+    a1.set_ylabel("Price")
+    a1.legend(fontsize=9, ncol=3, loc="upper left", frameon=False)
+    a1.set_title("One simulated day: quotes lean away from the inventory", loc="left")
+    a2.step(t, r["q"], color=c[2], lw=1.5, where="post")
+    a2.axhline(0, color=plots.MUTED, lw=0.8)
+    a2.set_ylabel("Inventory")
+    a2.set_xlabel("Time (fraction of the day)")
+    fig.tight_layout()
+    plots.save(fig, out, "path")
+
+    fig, ax = plt.subplots(figsize=(8, 4.4))
+    q = curves["q"]
+    ax.plot(q, curves["as_bid"], color=c[0], lw=2, marker="o", ms=4, label="Avellaneda-Stoikov")
+    ax.plot(q, curves["glft_bid"], color=c[2], lw=2, marker="o", ms=4, label="GLFT exact")
+    ax.plot(q, curves["approx_bid"], color=c[2], lw=1.5, ls="--", label="GLFT closed form")
+    ax.axhline(0, color=plots.MUTED, lw=0.8)
+    ax.set_xlabel("Inventory (units held)")
+    ax.set_ylabel("Bid distance below the mid")
+    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False)
+    ax.set_title("The longer you are, the lower you bid (γ 0.1, half the day left)", loc="left")
+    fig.tight_layout()
+    plots.save(fig, out, "lean")
+
+
+REPORTS: dict = {"micro": micro_report, "model": model_report}

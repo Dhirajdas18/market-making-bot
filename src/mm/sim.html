@@ -1,0 +1,39 @@
+<p class="note">How it works: the mid price takes a random step up or down each moment; a quote at
+distance δ from the mid gets filled with probability A·e<sup>−kδ</sup> per unit of time. Each
+strategy sets its bid and ask every step. <strong>Avellaneda–Stoikov</strong> shifts both quotes
+against its inventory (long: quote lower to sell). <strong>Symmetric</strong> quotes the same
+average spread around the mid and ignores inventory. <strong>GLFT</strong> is the exact solution of
+the same problem with a cap on inventory (±Q). γ is how much the maker dislikes risk.</p>
+<div class="calc">
+<label>Risk aversion γ <select id="p-gamma">$gam</select></label>
+<label>Volatility σ <input id="p-sigma" type="number" inputmode="decimal" value="2" min="0.1" step="0.1"></label>
+<label>Fill decay k <input id="p-k" type="number" inputmode="decimal" value="1.5" min="0.1" step="0.1"></label>
+<label>Fill rate A <input id="p-A" type="number" inputmode="decimal" value="140" min="1" step="10"></label>
+<label>Inventory cap Q <input id="p-Q" type="number" inputmode="numeric" value="10" min="1" max="30" step="1"></label>
+<label>Days <select id="p-n"><option>100</option><option selected>300</option><option>1000</option></select></label>
+<label>Seed <input id="p-seed" type="number" inputmode="numeric" value="7" min="1" step="1"></label>
+<div class="calc-controls"><button id="sim-run" type="button">Run</button>
+<label>Path shown <select id="p-show"><option value="inventory">Avellaneda–Stoikov</option>
+<option value="symmetric">Symmetric</option><option value="glft">GLFT (exact)</option></select></label></div>
+</div>
+<p id="sim-status" class="note" aria-live="polite"></p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Simulator results">
+<table class="data compact"><thead><tr><th scope="col">Strategy</th><th scope="col">Mean profit</th>
+<th scope="col">Spread of profit (sd)</th><th scope="col">Profit ÷ sd</th>
+<th scope="col">Spread of final inventory (sd)</th></tr></thead><tbody id="sim-rows"></tbody></table>
+</div>
+<div id="c-sim-path" class="sim-chart tall" role="img" aria-label="One simulated day: mid, bid, ask and inventory"></div>
+<div id="c-sim-hist" class="sim-chart" role="img" aria-label="Profit across simulated days, by strategy"></div>
+<h3 id="paper">Checked against the paper</h3>
+<p class="note">How to read it: $n simulated days per row with the paper’s settings
+(σ 2, k 1.5, A 140, a day split into 200 steps) against Avellaneda and Stoikov’s own tables
+(diamonds, 1,000 days). The GLFT rows have no paper figure. Over a long horizon the exact GLFT
+quote and its closed-form shortcut agree to $gap.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Against the paper">
+<table class="data compact"><thead><tr><th scope="col">Setting</th><th scope="col">Spread</th>
+<th scope="col">Profit</th><th scope="col">sd</th><th scope="col">Paper profit</th>
+<th scope="col">Paper sd</th></tr></thead><tbody>$rows</tbody></table></div>
+<div id="c-paper" class="sim-chart tall" role="img" aria-label="Mean profit by setting, this simulator against the paper"></div>
+<script id="mm-model" type="application/json">$data</script>
+<script>$labjs</script>
+<script>$simui</script>
