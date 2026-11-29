@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from mm import fills
 
@@ -73,3 +74,27 @@ def test_rule_ordering_on_random_books():
         tt_, tc, tf, th = (r[c].fillna(np.inf).to_numpy()
                            for c in ("t_touch", "t_capped", "t_fifo", "t_through"))
         assert np.all(tt_ <= tc) and np.all(tc <= tf) and np.all(tf <= th)
+
+
+def test_reach_counts_a_trade_exactly_at_delta():
+    q = _q([[0, 1, 99.99, 1, 100.01, 1]])  # mid 100
+    # second step (1 000, 2 000]: a sell exactly 1 bp below the mid
+    t = _t([[1500, 99.99, 1, -1]])
+    r = fills.reach_rates(q, t, np.array([0.0, 1.0, 1.01]), start=0, end=4000, dt_ms=1000)
+    # 4 steps x 2 sides = 8 chances; one reached 1 bp -> 1/8 per step of 1 s
+    assert r.tolist() == [1 / 8, 1 / 8, 0.0]
+
+
+def test_fit_intensity_recovers_exponential():
+    d = np.linspace(0, 5, 21)
+    A, k = fills.fit_intensity(d, 3.0 * np.exp(-0.8 * d))
+    assert A == pytest.approx(3.0) and k == pytest.approx(0.8)
+
+
+def test_day_blocks_never_share_a_day():
+    days = list(range(16))
+    blocks = fills.day_blocks(days, 4)
+    assert len(blocks) == 4
+    for fit, test in blocks:
+        assert not set(fit) & set(test) and len(test) == 4 and len(fit) == 12
+    assert sorted(d for _, t in blocks for d in t) == days

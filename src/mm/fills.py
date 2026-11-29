@@ -88,3 +88,47 @@ def markout_bp(price: np.ndarray, side: str, mid_later: np.ndarray) -> np.ndarra
     """The maker's gain per fill against the later mid, in bp of our price (+ = maker gains)."""
     sgn = 1 if side == "bid" else -1
     return sgn * (np.asarray(mid_later) - np.asarray(price)) / np.asarray(price) * 1e4
+
+
+def reach_rates(q: pd.DataFrame, trades: pd.DataFrame, deltas_bp: np.ndarray, start: int, end: int,
+                dt_ms: int = 1000) -> np.ndarray:
+    """λ(δ): fills per second a quote δ bp beyond the mid would see from trades reaching it.
+
+    Steps of dt from `start`: per step, the deepest sell below and the highest buy above the
+    step-start mid (trades stamped after the step start, up to its end). A trade exactly at δ
+    reaches δ. Averaged over both sides and all steps, per second.
+    """
+    n = (end - start) // dt_ms
+    starts = start + np.arange(n) * dt_ms
+    qts = q["ts"].to_numpy()
+    i = np.searchsorted(qts, starts, "right") - 1
+    mid = np.where(i >= 0, ((q["bid"] + q["ask"]) / 2).to_numpy()[np.clip(i, 0, None)], np.nan)
+    ts, px, sg = trades["ts"].to_numpy(), trades["price"].to_numpy(float), trades["sign"].to_numpy()
+    step = (ts - start - 1) // dt_ms
+    ok = (step >= 0) & (step < n)
+    lo, hi = np.full(n, np.inf), np.full(n, -np.inf)
+    np.minimum.at(lo, step[ok & (sg < 0)], px[ok & (sg < 0)])
+    np.maximum.at(hi, step[ok & (sg > 0)], px[ok & (sg > 0)])
+    with np.errstate(invalid="ignore"):
+        sell = np.round((mid - lo) / mid * 1e4, 9)
+        buy = np.round((hi - mid) / mid * 1e4, 9)
+    valid = np.isfinite(mid)
+    reach = np.concatenate([sell[valid], buy[valid]])
+    reach = np.where(np.isfinite(reach), reach, -np.inf)  # no trade that side: reaches nothing
+    d = np.asarray(deltas_bp, dtype=float)
+    return (reach[None, :] >= d[:, None]).mean(axis=1) / (dt_ms / 1000)
+
+
+def fit_intensity(deltas: np.ndarray, rates: np.ndarray) -> tuple[float, float]:
+    """A and k in λ(δ) = A·e^(−kδ), by least squares on log λ where λ > 0."""
+    d, r = np.asarray(deltas, float), np.asarray(rates, float)
+    ok = r > 0
+    slope, icept = np.polyfit(d[ok], np.log(r[ok]), 1)
+    return float(np.exp(icept)), float(-slope)
+
+
+def day_blocks(days: list, n_blocks: int) -> list[tuple[list, list]]:
+    """Consecutive blocks of days; each block is scored by a fit on the others."""
+    parts = np.array_split(np.arange(len(days)), n_blocks)
+    return [([days[j] for j in range(len(days)) if j not in set(p)], [days[j] for j in p])
+            for p in parts]
