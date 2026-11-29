@@ -135,6 +135,7 @@ def score(df: pd.DataFrame, seed: int = SEED) -> dict:
     for est in ESTIMATORS + ("amihud",):
         x = df[est].to_numpy(float)
         res = {"spearman": float(df[est].rank().corr(df["truth"].rank())),
+               "spearman_vol": float(df[est].rank().corr(df["sigma_d"].rank())),
                "zero_share": float(np.mean(x <= 0))}
         if est != "amihud":
             ok = x > 0
@@ -149,6 +150,11 @@ def score(df: pd.DataFrame, seed: int = SEED) -> dict:
             errs.append(np.log(t["truth"]) - (icpt + slope * np.log(t[est])))
         res["calibrated_median_abs_log"] = float(np.median(np.abs(np.concatenate(errs))))
         out[est] = res
+    # the bar to beat: guess every symbol-month at the other half's median true spread
+    base = [np.log(df.loc[df["symbol"].isin(t), "truth"])
+            - np.log(df.loc[df["symbol"].isin(f), "truth"].median()) for f, t in ((a, b), (b, a))]
+    out["constant"] = {"calibrated_median_abs_log": float(np.median(np.abs(np.concatenate(base))))}
+    out["truth_vs_vol"] = {"spearman": float(df["truth"].rank().corr(df["sigma_d"].rank()))}
     return out
 
 

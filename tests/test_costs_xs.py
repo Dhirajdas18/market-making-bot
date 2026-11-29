@@ -13,7 +13,8 @@ def test_halves_are_disjoint_and_cover_all_symbols():
 
 def test_score_perfect_estimator_and_calibration_uses_other_half():
     rng = np.random.default_rng(0)
-    df = pd.DataFrame({"symbol": [f"S{i}" for i in range(40)], "truth": rng.uniform(1, 20, 40)})
+    df = pd.DataFrame({"symbol": [f"S{i}" for i in range(40)], "truth": rng.uniform(1, 20, 40),
+                       "sigma_d": 0.02})
     df["roll"] = df["truth"] * 2.0  # biased but perfectly ranked: calibration removes the bias
     df["cs"] = df["truth"]
     df["ar"] = rng.uniform(1, 20, 40)
@@ -41,3 +42,14 @@ def test_nse_costs_uses_month_end_membership_and_stops_at_the_lake_end():
     # BBB ranked only on Oct 1 (not month end) and Dec 31 (after the lake end): left out
     assert out["symbol"].tolist() == ["AAA"] and out["month"].tolist() == ["2025-10"]
     assert set(out.columns) >= {"roll", "cs", "ar", "amihud", "impact_100000", "impact_1000000"}
+
+
+def test_constant_baseline_is_the_bar_a_useless_estimator_meets():
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({"symbol": [f"S{i}" for i in range(60)], "truth": rng.uniform(1, 20, 60),
+                       "sigma_d": rng.uniform(0.01, 0.05, 60)})
+    for k in ("roll", "cs", "ar", "amihud"):
+        df[k] = rng.uniform(1, 20, 60)  # unrelated to the truth
+    s = c.score(df)
+    gap = s["cs"]["calibrated_median_abs_log"] - s["constant"]["calibrated_median_abs_log"]
+    assert abs(gap) < 0.2

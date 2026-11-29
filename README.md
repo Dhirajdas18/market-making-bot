@@ -18,7 +18,7 @@ the quoting simulator with your own settings and explore the tick-data measureme
 - [x] A fill model with queue position, scored on real ticks
 - [x] The backtest with dated fees and funding, and its once-only check
 - [x] A live paper bot on the exchange stream
-- [ ] Trading costs from daily bars, scored against true spreads
+- [x] Trading costs from daily bars, scored against true spreads
 - [ ] What a trade costs the reference model
 
 ## Findings
@@ -187,6 +187,40 @@ Run on demand, one session at a time.
   834 ms for the book stream in the first BTCUSDT hour), clock offset included: a quarter of the
   250 ms the backtest allows before a quote is live, before any order is even sent.
 
+### 6. Daily bars can't tell a small spread; only the size-based impact is left to estimate
+
+<table><tr>
+<td><a href="docs/img/estimators.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/estimators.png"><img src="docs/img/estimators.gif" alt="Spread estimated from daily bars against the true quoted spread, three estimators, Binance symbol-months"></picture></a></td>
+<td><a href="docs/img/nse.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/nse.png"><img src="docs/img/nse.gif" alt="Estimated price impact of a 1 lakh and a 10 lakh rupee order by year for NSE top 200 stocks"></picture></a></td>
+</tr></table>
+
+A daily-bars-only dataset (like the reference model's NSE data) can only guess its trading cost. Three
+published spread estimators (Roll; Corwin–Schultz, from highs and lows; Abdi–Ranaldo, from close, high
+and low) were scored on Binance, where the true spread is known: 60 symbols spread over the volume
+ranks, two months (October 2023, February 2024), the true spread time-weighted from every quote on 6
+seeded days of each month (714 days read). True spreads ran from 0.10 to 22.90 bp, median 1.93.
+
+- **The spread estimators fail at this scale:** their rank correlation with the true spread is −0.04
+  (Roll), −0.16 (Corwin–Schultz) and −0.14 (Abdi–Ranaldo), and they come out 72 to 101 times too high.
+  Roll gives 0 in 59% of months and Abdi–Ranaldo in 68%.
+- **No better than a constant:** fitted on half the symbols and scored on the other half, their median
+  miss is ×1.58 to ×1.77, against ×1.61 for guessing every month at the other half's median. Amihud's
+  illiquidity measure ranks best (rank correlation 0.46, held-out miss ×1.51).
+- **What they track instead:** Corwin–Schultz has a rank correlation of 0.60 with daily volatility, the
+  true spread −0.07. In a simulation with a known spread and small volatility all three recover it
+  (tests); here the spreads are a few bp next to far larger daily moves.
+- **Impact grows more slowly than the square-root law:** on 27 million aggressor orders (16 days,
+  BTCUSDT, ETHUSDT, TRBUSDT), the 60 s price move against order size over daily traded value has a
+  log-log slope of 0.44, 0.18 and 0.24 (the law says 0.5). Held at 0.5, the pooled constant Y is 2.41.
+- **On the NSE top 200 (2014–2025, point-in-time, 24,751 stock-months):** with that Y, a 1 lakh rupee
+  order moves the price a median 4.9 bp (rank 1–50: 2.7; rank 151–200: 9.0), above the reference
+  model's flat 5 bp in 49% of stock-months; a 10 lakh order 15.6 bp (above it in 95%). The median falls
+  from 8.9 bp in 2014 to 3.2 in 2025 as traded value grew. Raw Corwin–Schultz on the same stocks says
+  75.3 bp, which the Binance test says not to believe.
+- **Untested transfer:** a 1 lakh order is a median 1.1e−4 of an NSE stock's daily value, beyond the
+  99th percentile of the Binance orders (3.0e−5); 10 lakh (1.1e−3) is beyond their 99.99th (4.9e−4). The law's
+  constant comes from crypto aggressor orders, not NSE orders at the open; the data has no NSE quotes.
+
 ## Quick start
 
 ```bash
@@ -197,7 +231,9 @@ uv run mm report fills
 uv run mm report backtest   # 48 fit days; then `check` runs once (runs/check.json), `checkview` reads it
 uv run mm paper --symbol BTCUSDT --minutes 60   # paper only: no account, no keys, no orders sent
 uv run mm report live       # saved sessions: results, offline replay, arrival delays
-# topics: micro, model, fills, backtest, check, checkview, live
+uv run mm report estimators # 60 symbols' true spreads (downloads ~10 GB, keeps one row a day)
+uv run mm report nse        # needs the lake: MM_LAKE_DIR (daily NSE bars, not included)
+# topics: micro, model, fills, backtest, check, checkview, live, estimators, nse
 uv run python scripts/build_site.py  # site/index.html from docs/data
 uv run pytest
 ```
@@ -221,6 +257,10 @@ uv run pytest
 - `src/mm/live.py`: the paper bot on Binance's public stream (book, trades, mark price and funding),
   in exchange time so a saved session replays to the same result; reconnects on drops, stops on a stale
   stream or a loss limit.
+- `src/mm/estimators.py`: Roll, Corwin–Schultz (with the overnight-gap shift), Abdi–Ranaldo and Amihud
+  from daily bars; the square-root impact law.
+- `src/mm/costs_xs.py`: the spread cross-section (symbols over the volume ranks, seeded days, true
+  time-weighted spread), scoring with a held-out calibration, and the NSE stock-month table.
 - `src/mm/gate.py`: the luck gate and deflated Sharpe ratio, ported from the deflated-Sharpe repo.
 - `src/mm/symbols.py`: tick sizes from the price grid, the volume ranking and the thin-symbol rule.
 - `src/mm/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.

@@ -16,9 +16,9 @@
       { type: "scatter", mode: "markers", x, y: m.map((r) => r.truth), text: m.map((r) => r.symbol + " " + r.month),
         marker: { color: css("--accent"), size: 7, opacity: 0.8 }, name: "symbol-month",
         hovertemplate: "%{text}<br>estimate %{x:.2f} bp, true %{y:.2f} bp<extra></extra>" },
-      { type: "scatter", mode: "lines", x: [0.1, 300], y: [0.1, 300], line: { color: css("--muted"), dash: "dash" },
+      { type: "scatter", mode: "lines", x: [0.1, 1000], y: [0.1, 1000], line: { color: css("--muted"), dash: "dash" },
         name: "estimate = truth", hoverinfo: "skip" }],
-      base({ type: "log", title: "Estimate from daily bars (bp)", range: [-1, 2.5] },
+      base({ type: "log", title: "Estimate from daily bars (bp)", range: [-1, 3] },
         { type: "log", title: "True quoted spread (bp)" }), cfg);
   }
   function nse() {
@@ -26,10 +26,9 @@
     const line = (k, name, color) => ({ type: "scatter", mode: "lines+markers", name, x: yr,
       y: D.yearly.map((r) => r[k]), line: { color, width: 2 }, hovertemplate: "%{x}: %{y:.1f} bp<extra>" + name + "</extra>" });
     Plotly.react("c-nse", [line("imp1", "impact, 1 lakh", css("--accent")), line("imp10", "impact, 10 lakh", css("--accent-2")),
-      line("cs_cal", "spread (CS, calibrated)", css("--green")),
       { type: "scatter", mode: "lines", name: "flat 0.05%", x: [yr[0], yr[yr.length - 1]], y: [D.flat, D.flat],
         line: { color: css("--muted"), dash: "dash" }, hoverinfo: "skip" }],
-      base({ title: "Year" }, { title: "bp of the order (median stock-month)", rangemode: "tozero" }), cfg);
+      base({ title: "Year" }, { title: "bp of the order", rangemode: "tozero" }), cfg);
   }
   function draw() { est(); nse(); }
   sel.addEventListener("change", est);
