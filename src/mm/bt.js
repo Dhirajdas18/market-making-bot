@@ -33,7 +33,16 @@
       boxpoints: "all", jitter: 0.4, pointpos: 0, hovertemplate: "%{y:.1f} USDT<extra>" + s + "</extra>" })),
       base({}, { title: "P&L per check day (USDT)", zeroline: true }, { showlegend: false }), cfg);
   }
-  function draw() { variants(); parts(); check(); }
+  function live() {
+    if (!D.live) return;
+    const lab = D.live.map((r) => r.symbol.replace("USDT", "") + " " + r.variant.replace("-all", "").replace("-pull", " pull"));
+    const mk = (name, key, color) => ({ type: "bar", name, x: lab, y: D.live.map((r) => r[key]), marker: { color },
+      hovertemplate: "%{x}: %{y:+.2f} USDT/h<extra>" + name + "</extra>" });
+    Plotly.react("c-bt-live", [mk("live", "pnl_per_hour", css("--accent")), mk("2023 days", "fit_per_hour", css("--muted")),
+      mk("2024 check", "check_per_hour", css("--accent-2"))],
+      base({ tickangle: -30 }, { title: "USDT per hour" }, { barmode: "group" }), cfg);
+  }
+  function draw() { variants(); parts(); check(); live(); }
   sel.addEventListener("change", variants);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
   draw();

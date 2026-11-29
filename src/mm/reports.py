@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from mm import backtest, binance, engine, fills, gate, micro, plots, quoting, sim, symbols
+from mm import backtest, binance, engine, fills, gate, micro, plots, quoting, sim, steps, symbols
 
 DOCS = Path("docs/data")
 
@@ -743,6 +743,77 @@ def tickfix_report(out: Path) -> dict:
     return pr
 
 
+def live_report(out: Path) -> dict:
+    """Saved paper sessions (data/live): results, offline replay, arrival delays, and P&L per hour
+    against the backtest's per-hour rate."""
+    root = binance.data_dir().parent / "live"
+    sessions = sorted(root.glob("*/session.json")) if root.exists() else []
+    if not sessions:
+        return {"sessions": "none yet: run `mm paper`"}
+    bt = json.loads((DOCS / "backtest.json").read_text())["stats"]
+    chk = json.loads((RUNS / "check.json").read_text())["results"]
+    pr, rows = {}, []
+    for path in sessions:
+        info = json.loads(path.read_text())
+        q = pd.read_parquet(path.parent / "quotes.parquet")
+        tr = pd.read_parquet(path.parent / "trades.parquet")
+        lat = info["latency_ms"]
+        st = steps.reduce_day(q, tr, lat, start=info["first_t"], end=info["next_t"] + lat)
+        fund = [(int(k), v) for k, v in info["funding"].items()]
+        hours = info["steps"] / 3600
+        for name, r in info["results"].items():
+            if r.get("reason") == "loss":
+                match = "stopped by the loss limit (replay not comparable)"
+            else:
+                off = engine.run_day(st, info["params"][name], fund)
+                same = "same" if abs(off["pnl"] - r["pnl"]) < 1e-6 else "DIFFERENT"
+                match = f"replay {off['pnl']:+.4f} ({same})"
+            sym = info["symbol"]
+            ref_fit = bt[sym]["variants"][name]["mean"] / 24
+            ref_chk = (chk[sym]["mean"] / 24 if chk[sym]["chosen"] == name else None)
+            rows.append({"session": path.parent.name, "symbol": sym, "variant": name,
+                         "hours": hours, "pnl": r["pnl"], "fills": r["fills"],
+                         "pnl_per_hour": r["pnl"] / hours, "fit_per_hour": ref_fit,
+                         "check_per_hour": ref_chk, "reason": r["reason"]})
+            pr[f"{path.parent.name} {name}"] = (
+                f"{hours:.2f} h, {r['pnl']:+.2f} USDT ({r['pnl'] / hours:+.2f}/h; 2023 days "
+                f"{ref_fit:+.2f}/h"
+                + (f", 2024 check {ref_chk:+.2f}/h" if ref_chk is not None else "")
+                + f"), {r['fills']} fills, ended {r['reason']}; {match}")
+        lg = info["lags"]
+        pr[f"{path.parent.name} arrival delay (ms, incl. clock offset)"] = (
+            f"book p50 {lg['book'].get('p50', float('nan')):.0f} p95 "
+            f"{lg['book'].get('p95', float('nan')):.0f}; trades p50 "
+            f"{lg['trade'].get('p50', float('nan')):.0f} p95 "
+            f"{lg['trade'].get('p95', float('nan')):.0f}"
+            f"; {lg['books']:,} books, {lg['trades']:,} trades, out of order "
+            f"{lg['book_out_of_order']}")
+    (DOCS / "live.json").write_text(json.dumps(_nulls({"rows": rows})))
+    _live_chart(out, rows)
+    return pr
+
+
+def _live_chart(out: Path, rows: list) -> None:
+    c = plots.SERIES
+    rows = sorted(rows, key=lambda r: (r["symbol"], r["variant"]))
+    fig, ax = plt.subplots(figsize=(8, 1.2 + 0.9 * len(rows)))
+    y = np.arange(len(rows))
+    sets = (("pnl_per_hour", "live paper session"), ("fit_per_hour", "2023 backtest days"),
+            ("check_per_hour", "2024 check days"))
+    for j, (key, label) in enumerate(sets):
+        vals = [np.nan if r[key] is None else r[key] for r in rows]
+        ax.barh(y + (j - 1) * 0.26, vals, 0.26, color=c[j], label=label)
+    ax.axvline(0, color=plots.TEXT, lw=0.8)
+    ax.set_yticks(y, [f"{r['symbol']}\n{r['variant']}" for r in rows])
+    ax.invert_yaxis()
+    ax.set_xlabel("USDT per hour (100 USDT orders)")
+    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=3, frameon=False)
+    ax.set_title("Live paper loss per hour against the backtest", loc="left")
+    fig.tight_layout()
+    plots.save(fig, out, "live")
+
+
 REPORTS: dict = {"micro": micro_report, "model": model_report, "fills": fills_report,
                  "backtest": backtest_report, "check": check_report,
-                 "checkview": checkview_report, "tickfix": tickfix_report}
+                 "checkview": checkview_report, "tickfix": tickfix_report,
+                 "live": live_report}

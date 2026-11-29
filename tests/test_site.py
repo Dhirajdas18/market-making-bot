@@ -70,3 +70,15 @@ def test_backtest_section_with_and_without_check():
                                    "daily": [-1.0, -3.0]}}}
     html = build_html({"backtest": b, "check": chk})
     assert 'id="c-bt-check"' in html and "failed" in html
+
+
+def test_backtest_section_shows_live_rows():
+    st = {"gate": {"pass": False, "dsr": 0.0}, "chosen": "g1-mid-all", "days": ["d"] * 48,
+          "variants": {"g1-mid-all": {"mean": -1.0, "sd": 1.0, "sharpe": -1.0}},
+          "parts": {"spread": 1.0, "inventory": -1.0, "fees": 1.0, "funding": 0.0}}
+    rows = [{"session": "s1", "symbol": "BTCUSDT", "variant": "g1-mid-all", "hours": 1.0,
+             "pnl": -1.0, "fills": 3, "pnl_per_hour": -1.0, "fit_per_hour": -0.5,
+             "check_per_hour": None, "reason": "end"}]
+    html = build_html({"backtest": {"symbols": ["BTCUSDT"], "stats": {"BTCUSDT": st}},
+                       "live": {"rows": rows}})
+    assert 'id="c-bt-live"' in html and "1.0 hours in all" in html

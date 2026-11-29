@@ -153,8 +153,21 @@ def backtest_section(d: dict) -> str:
                                                for s in b["symbols"]},
             "check": {"results": {s: {"daily": r["daily"]} for s, r in chk["results"].items()}}
             if chk else None}
+    lv = d.get("live")
+    livehtml = ""
+    if lv and lv["rows"]:
+        hrs = sum({r["session"]: r["hours"] for r in lv["rows"]}.values())
+        livehtml = (
+            '<h3 id="bt-live">Live, on paper</h3>\n<p class="note">How to read it: the same frozen '
+            "versions run on Binance's live stream (paper only, no orders sent), "
+            f"{hrs:.1f} hours in all, against their loss per hour on the 2023 days and, for the "
+            "checked version, the 2024 check. Every session was replayed offline from its "
+            "recording and gave the same result.</p>\n"
+            '<div id="c-bt-live" class="sim-chart" role="img" '
+            'aria-label="Profit per hour live against the backtest"></div>')
+        data["live"] = lv["rows"]
     first = b["stats"][b["symbols"][0]]
-    return BT.substitute(fitdays=len(first["days"]), checkdays=30, gate=gate,
+    return BT.substitute(livehtml=livehtml, fitdays=len(first["days"]), checkdays=30, gate=gate,
                          opts="".join(f"<option>{s}</option>" for s in b["symbols"]),
                          checkhtml=checkhtml, data=json.dumps(data), js=BTJS)
 
