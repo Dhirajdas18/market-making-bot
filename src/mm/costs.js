@@ -23,9 +23,12 @@
   }
   function nse() {
     const yr = D.yearly.map((r) => r.year);
-    const line = (k, name, color) => ({ type: "scatter", mode: "lines+markers", name, x: yr,
-      y: D.yearly.map((r) => r[k]), line: { color, width: 2 }, hovertemplate: "%{x}: %{y:.1f} bp<extra>" + name + "</extra>" });
-    Plotly.react("c-nse", [line("imp1", "impact, 1 lakh", css("--accent")), line("imp10", "impact, 10 lakh", css("--accent-2")),
+    const line = (k, name, color, dash) => ({ type: "scatter", mode: "lines+markers", name, x: yr,
+      y: D.yearly.map((r) => r[k]), line: { color, width: 2, dash }, hovertemplate: "%{x}: %{y:.1f} bp<extra>" + name + "</extra>" });
+    Plotly.react("c-nse", [line("imp1", "1 lakh, square-root law", css("--accent"), "solid"),
+      line("imp10", "10 lakh, square-root law", css("--accent-2"), "solid"),
+      line("pow1", "1 lakh, Binance slope", css("--accent"), "dot"),
+      line("pow10", "10 lakh, Binance slope", css("--accent-2"), "dot"),
       { type: "scatter", mode: "lines", name: "flat 0.05%", x: [yr[0], yr[yr.length - 1]], y: [D.flat, D.flat],
         line: { color: css("--muted"), dash: "dash" }, hoverinfo: "skip" }],
       base({ title: "Year" }, { title: "bp of the order", rangemode: "tozero" }), cfg);

@@ -860,7 +860,9 @@ def estimators_report(out: Path) -> dict:
     payload = {"months": months.to_dict("records"), "score": sc,
                "sqrt": {s: {k: v for k, v in f.items() if k != "bins"} for s, f in fits.items()},
                "sqrt_pooled": {k: v for k, v in pooled.items() if k != "bins"},
-               "sqrt_bins": pooled["bins"].to_dict("records")}
+               "sqrt_bins": pooled["bins"].to_dict("records"),
+               "x_quantiles": {str(k): float(v) for k, v in
+                               so["x"].quantile([0.5, 0.99, 0.9999]).items()}}
     DOCS.mkdir(parents=True, exist_ok=True)
     (DOCS / "estimators.json").write_text(json.dumps(_nulls(payload)))
     _estimator_charts(out, months, pooled)
@@ -872,21 +874,25 @@ def estimators_report(out: Path) -> dict:
     names = {"roll": "Roll", "cs": "Corwin-Schultz", "ar": "Abdi-Ranaldo", "amihud": "Amihud"}
     for k in ("roll", "cs", "ar", "amihud"):
         r = sc[k]
-        line = (f"rank corr with truth {r['spearman']:.2f}, with daily vol "
-                f"{r['spearman_vol']:.2f}, zero {r['zero_share']:.0%}")
+        line = (f"rank corr with truth {r['spearman']:.2f} (estimates above 0 only "
+                f"{r['spearman_pos']:.2f}), with daily vol {r['spearman_vol']:.2f}, "
+                f"zero {r['zero_share']:.0%}")
         if "median_ratio" in r:
             line += (f", estimate/truth median {r['median_ratio']:.2f}, median error "
                      f"x{np.exp(r['median_abs_log']):.2f}")
-        line += (", calibrated on other half: median error "
+        line += (", held out (other half's fit; zeros at its median): median error "
                  f"x{np.exp(r['calibrated_median_abs_log']):.2f}")
         pr[names[k]] = line
     pr["constant guess (other half's median truth)"] = (
         f"median error x{np.exp(sc['constant']['calibrated_median_abs_log']):.2f}")
     pr["true spread rank corr with daily vol"] = f"{sc['truth_vs_vol']['spearman']:.2f}"
     for s, f in fits.items():
-        pr[f"sqrt law {s}"] = (f"slope {f['slope']:.2f} (law 0.5), Y {f['y']:.2f}, "
+        pr[f"60 s move after aggressor orders {s}"] = (
+            f"log-log slope {f['slope']:.2f}, Y at 0.5 (top bins) {f['y']:.2f}, "
                                f"{f['orders']:,} orders")
-    pr["sqrt law pooled"] = f"slope {pooled['slope']:.2f}, Y {pooled['y']:.2f}"
+    pr["pooled"] = (f"log-log slope {pooled['slope']:.2f}, Y at 0.5 (top 3 bins, up to "
+                    f"{pooled['x_top']:.1e} of ADV) {pooled['y']:.2f}, power law c "
+                    f"{pooled['power_c']:.2f}")
     xq = so["x"].quantile([0.5, 0.99, 0.9999])
     pr["order size / ADV on Binance"] = (f"median {xq[0.5]:.1e}, 99th pct {xq[0.99]:.1e}, "
                                          f"99.99th {xq[0.9999]:.1e}")
@@ -921,22 +927,24 @@ def nse_report(out: Path) -> dict:
     (Binance); its transfer to NSE is untested. The spread estimators are shown raw only: on
     Binance none beat a constant guess, so no calibration is applied."""
     est = json.loads((DOCS / "estimators.json").read_text())
-    y = est["sqrt_pooled"]["y"]
+    sq = est["sqrt_pooled"]
+    y = sq["y"]
     uni = pd.read_parquet(costs_xs.lake_dir() / "universe.parquet")
-    t = costs_xs.nse_costs(costs_xs.nse_bars(), uni, y=y)
+    t = costs_xs.nse_costs(costs_xs.nse_bars(), uni, y=y, power=(sq["power_c"], sq["slope"]))
+    dropped = t.attrs["dropped"]
     t["year"] = t["month"].str[:4]
     path = costs_xs.derived() / "nse_costs.parquet"
     t.to_parquet(path, index=False)
-    members = uni[(uni["date"] <= costs_xs.LAKE_END) & (uni["rank"] <= 200)]
-    last = members.groupby(members["date"].dt.to_period("M"))["date"].transform("max")
-    n_members = int((members["date"] == last).sum())
+    n_members = len(t) + sum(dropped.values())
     yearly = t.groupby("year").agg(roll=("roll", "median"), cs=("cs", "median"),
                                    ar=("ar", "median"),
                                    imp1=("impact_100000", "median"),
                                    imp10=("impact_1000000", "median"),
+                                   pow1=("impact_pow_100000", "median"),
+                                   pow10=("impact_pow_1000000", "median"),
                                    adv=("adv", "median")).reset_index()
-    tiers = pd.qcut(t["rank"], [0, 0.25, 0.5, 0.75, 1.0], labels=["1-50", "51-100", "101-150",
-                                                                    "151-200"])
+    tiers = pd.cut(t["rank"], [0, 50, 100, 150, 200], labels=["1-50", "51-100", "101-150",
+                                                              "151-200"])
     by_tier = t.groupby(tiers, observed=True).agg(
         imp1=("impact_100000", "median"), imp10=("impact_1000000", "median"),
         cs=("cs", "median")).reset_index(names="tier")
@@ -944,25 +952,34 @@ def nse_report(out: Path) -> dict:
                "tiers": by_tier.astype({"tier": str}).to_dict("records"), "flat_bp": FLAT_BP}
     (DOCS / "nse.json").write_text(json.dumps(_nulls(payload)))
     _nse_chart(out, yearly)
-    pr = {"stock-months": f"{len(t):,} of {n_members:,} top-200 member-months had 10+ days of bars "
-                          f"({t['month'].min()} to {t['month'].max()}); table -> {path}",
+    pr = {"stock-months": f"{len(t):,} of {n_members:,} (rank at the previous month end, "
+                          f"{t['month'].min()} to {t['month'].max()}); left out: no bars "
+                          f"{dropped['no_bars']}, under 10 days {dropped['short']}, split or "
+                          f"other price adjustment in the month {dropped['action']}; "
+                          f"table -> {path}",
           "Y (square-root law, from Binance)": f"{y:.2f}",
           "medians, all stock-months (bp)": (
               f"Roll {t['roll'].median():.1f} (zero {np.mean(t['roll'] <= 0):.0%}), "
               f"Corwin-Schultz {t['cs'].median():.1f} (zero {np.mean(t['cs'] <= 0):.0%}), "
               f"Abdi-Ranaldo {t['ar'].median():.1f} (zero {np.mean(t['ar'] <= 0):.0%})"),
-          "impact at the open (bp)": (
+          "impact, square-root law (bp)": (
               f"1 lakh order median {t['impact_100000'].median():.1f} "
               f"(above the flat {FLAT_BP:g} in {np.mean(t['impact_100000'] > FLAT_BP):.0%}); "
               f"10 lakh {t['impact_1000000'].median():.1f} "
               f"(above {np.mean(t['impact_1000000'] > FLAT_BP):.0%})")}
+    pr["impact, power law with the Binance slope (bp)"] = (
+        f"1 lakh median {t['impact_pow_100000'].median():.1f} (above {FLAT_BP:g}: "
+        f"{np.mean(t['impact_pow_100000'] > FLAT_BP):.0%}); 10 lakh "
+        f"{t['impact_pow_1000000'].median():.1f} "
+        f"(above: {np.mean(t['impact_pow_1000000'] > FLAT_BP):.0%})")
     pr["order size / ADV on NSE"] = (f"1 lakh median {np.median(1e5 / t['adv']):.1e}, "
                                      f"10 lakh {np.median(1e6 / t['adv']):.1e}")
     for _, r in by_tier.iterrows():
         pr[f"rank {r['tier']}"] = (f"impact 1 lakh {r['imp1']:.1f}, 10 lakh {r['imp10']:.1f}; "
                                    f"Corwin-Schultz {r['cs']:.1f}")
     for _, r in yearly.iterrows():
-        pr[f"year {r['year']}"] = (f"impact 1 lakh {r['imp1']:.1f}, 10 lakh {r['imp10']:.1f}, "
+        pr[f"year {r['year']}"] = (f"impact 1 lakh {r['imp1']:.1f} (power law {r['pow1']:.1f}), "
+                                   f"10 lakh {r['imp10']:.1f} ({r['pow10']:.1f}), "
                                    f"Corwin-Schultz {r['cs']:.1f}, median ADV "
                                    f"{r['adv'] / 1e7:.0f} cr")
     return pr
@@ -972,14 +989,16 @@ def _nse_chart(out: Path, yearly: pd.DataFrame) -> None:
     c = plots.SERIES
     fig, ax = plt.subplots(figsize=(8, 4.2))
     x = yearly["year"].astype(int).to_numpy()
-    for col, label, color in (("imp1", "impact, 1 lakh order", c[0]),
-                              ("imp10", "impact, 10 lakh order", c[1])):
-        ax.plot(x, yearly[col], color=color, lw=2)
-        plots.label_line_end(ax, x[-1], float(yearly[col].iloc[-1]), label, color)
+    for col, label, color, ls in (("imp10", "10 lakh, square-root law", c[1], "-"),
+                                  ("imp1", "1 lakh, square-root law", c[0], "-"),
+                                  ("pow10", "10 lakh, Binance slope", c[1], ":"),
+                                  ("pow1", "1 lakh, Binance slope", c[0], ":")):
+        ax.plot(x, yearly[col], color=color, lw=2, ls=ls, label=label)
     ax.axhline(FLAT_BP, color=plots.MUTED, lw=1, ls="--")
     ax.text(x[0], FLAT_BP + 0.4, "flat cost 0.05%", color=plots.TEXT_2, fontsize=9)
     ax.set_ylabel("bp of the order, median stock-month")
-    ax.set_title("Estimated price impact of one order, NSE top 200", loc="left")
+    ax.set_title("Estimated price move from one order, NSE top 200 (two models)", loc="left")
+    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, frameon=False)
     fig.tight_layout()
     plots.save(fig, out, "nse")
 

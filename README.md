@@ -187,39 +187,47 @@ Run on demand, one session at a time.
   834 ms for the book stream in the first BTCUSDT hour), clock offset included: a quarter of the
   250 ms the backtest allows before a quote is live, before any order is even sent.
 
-### 6. Daily bars can't tell a small spread; only the size-based impact is left to estimate
+### 6. Daily bars can't tell a small spread, and the size-based cost depends on the model
 
 <table><tr>
 <td><a href="docs/img/estimators.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/estimators.png"><img src="docs/img/estimators.gif" alt="Spread estimated from daily bars against the true quoted spread, three estimators, Binance symbol-months"></picture></a></td>
-<td><a href="docs/img/nse.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/nse.png"><img src="docs/img/nse.gif" alt="Estimated price impact of a 1 lakh and a 10 lakh rupee order by year for NSE top 200 stocks"></picture></a></td>
+<td><a href="docs/img/nse.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/nse.png"><img src="docs/img/nse.gif" alt="Estimated price move from a 1 lakh and a 10 lakh rupee order by year for NSE top 200 stocks, two models"></picture></a></td>
 </tr></table>
 
 A daily-bars-only dataset (like the reference model's NSE data) can only guess its trading cost. Three
 published spread estimators (Roll; Corwin–Schultz, from highs and lows; Abdi–Ranaldo, from close, high
 and low) were scored on Binance, where the true spread is known: 60 symbols spread over the volume
-ranks, two months (October 2023, February 2024), the true spread time-weighted from every quote on 6
-seeded days of each month (714 days read). True spreads ran from 0.10 to 22.90 bp, median 1.93.
+ranks in October 2023 and February 2024 (119 symbol-months; one symbol lacks a month), the true spread
+time-weighted from every quote on 6 seeded days of each month (714 days read). True spreads ran from
+0.10 to 22.90 bp, median 1.93.
 
 - **The spread estimators fail at this scale:** their rank correlation with the true spread is −0.04
-  (Roll), −0.16 (Corwin–Schultz) and −0.14 (Abdi–Ranaldo), and they come out 72 to 101 times too high.
-  Roll gives 0 in 59% of months and Abdi–Ranaldo in 68%.
-- **No better than a constant:** fitted on half the symbols and scored on the other half, their median
-  miss is ×1.58 to ×1.77, against ×1.61 for guessing every month at the other half's median. Amihud's
-  illiquidity measure ranks best (rank correlation 0.46, held-out miss ×1.51).
+  (Roll), −0.16 (Corwin–Schultz) and −0.14 (Abdi–Ranaldo), and where they are above 0 they come out 72
+  to 101 times too high. Roll gives 0 in 59% of months and Abdi–Ranaldo in 68%.
+- **None beats a constant guess:** mapped through a fit on the other half of the symbols (months at 0
+  guessed at that half's median), their median miss is ×1.61 (Roll), ×1.71 (Corwin–Schultz) and ×1.66
+  (Abdi–Ranaldo), against ×1.61 for guessing every month at the other half's median. Amihud's
+  illiquidity measure does better (rank correlation 0.46, held-out miss ×1.51).
 - **What they track instead:** Corwin–Schultz has a rank correlation of 0.60 with daily volatility, the
   true spread −0.07. In a simulation with a known spread and small volatility all three recover it
   (tests); here the spreads are a few bp next to far larger daily moves.
-- **Impact grows more slowly than the square-root law:** on 27 million aggressor orders (16 days,
-  BTCUSDT, ETHUSDT, TRBUSDT), the 60 s price move against order size over daily traded value has a
-  log-log slope of 0.44, 0.18 and 0.24 (the law says 0.5). Held at 0.5, the pooled constant Y is 2.41.
-- **On the NSE top 200 (2014–2025, point-in-time, 24,751 stock-months):** with that Y, a 1 lakh rupee
-  order moves the price a median 4.9 bp (rank 1–50: 2.7; rank 151–200: 9.0), above the reference
-  model's flat 5 bp in 49% of stock-months; a 10 lakh order 15.6 bp (above it in 95%). The median falls
-  from 8.9 bp in 2014 to 3.2 in 2025 as traded value grew. Raw Corwin–Schultz on the same stocks says
-  75.3 bp, which the Binance test says not to believe.
-- **Untested transfer:** a 1 lakh order is a median 1.1e−4 of an NSE stock's daily value, beyond the
-  99th percentile of the Binance orders (3.0e−5); 10 lakh (1.1e−3) is beyond their 99.99th (4.9e−4). The law's
-  constant comes from crypto aggressor orders, not NSE orders at the open; the data has no NSE quotes.
+- **The price move after single orders grows slowly with size:** the mean 60 s mid move after 27
+  million single aggressor orders (16 days of BTCUSDT, ETHUSDT, TRBUSDT; 14.1, 8.5 and 4.4 million)
+  against order size over daily traded value has a log-log slope of 0.44, 0.17 and 0.28 (0.23
+  pooled). The square-root law (0.5) describes large orders worked over hours, which these are not.
+  Held at 0.5 and fitted on the largest orders (up to 1.9e−5 of daily value), its constant Y is 1.77.
+- **On the NSE top 200 (27,530 stock-months, 2014–2025):** each month's top 200 by the lake's
+  point-in-time rank at the previous month end, renamed symbols mapped to their current name, and 844
+  stock-months with a split or other price adjustment left out. A 1 lakh rupee order moves the price a
+  median 3.9 bp by the square-root law (rank 1–50: 2.0; rank 151–200: 7.0), above the reference model's
+  flat 5 bp in 36% of stock-months; by the Binance slope, 1.4 bp (2%). A 10 lakh order: 12.2 bp (90%)
+  against 2.4 bp (8%). Both fall over the years because median traded value rose (31 cr in 2014, 166 cr
+  in 2025) and it sits in the formula. Raw Corwin–Schultz on the same stocks says 76.1 bp, which the
+  Binance test says not to believe; NSE's official close is a 30-minute average, not a last trade,
+  which the close-based estimators also assume away.
+- **Untested transfer:** a 1 lakh order is a median 1.2e−4 of an NSE stock's daily value, beyond the
+  99th percentile of the Binance orders (3.0e−5); 10 lakh (1.2e−3) is beyond their 99.99th (4.9e−4). The
+  data has no NSE quotes or fills, so neither model is checked on NSE.
 
 ## Quick start
 

@@ -8,9 +8,10 @@ where the estimator gave 0. Typical miss: $miss</p>
 <option value="roll">Roll</option></select></label></div></div>
 <div id="c-est" class="sim-chart" role="img" aria-label="Spread estimated from daily bars against the true spread"></div>
 <h3 id="nse-costs">What a trade costs on the NSE, estimated</h3>
-<p class="note">How to read it: the square-root law, fitted on Binance orders (Y $y), gives the price
-move from an order of 1 or 10 lakh rupees against a stock's daily volatility and traded value. Median
-over the top 200 stocks each month, by year. No spread line: on Binance the daily-bar spread estimators
+<p class="note">How to read it: the price move from an order of 1 or 10 lakh rupees, from a stock's daily
+volatility and traded value, by two models fitted on Binance: the square-root law (solid, Y $y) and the
+slower growth measured on Binance orders (dotted). Median over the top 200 stocks each month, by
+year; the truth for NSE is unknown and could lie outside both. No spread line: on Binance the daily-bar spread estimators
 did no better than a constant guess. The step from crypto to NSE stocks is not tested: the data has no NSE quotes.</p>
 <div id="c-nse" class="sim-chart" role="img" aria-label="Estimated trading cost by year for NSE top 200 stocks"></div>
 <script id="mm-costs" type="application/json">$data</script>

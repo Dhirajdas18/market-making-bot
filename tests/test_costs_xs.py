@@ -32,15 +32,17 @@ def _bars(dates, sym, px=100.0):
                          "close": px * (1 + 0.001 * np.resize([1, -1], n)), "value": 1e9})
 
 
-def test_nse_costs_uses_month_end_membership_and_stops_at_the_lake_end():
+def test_nse_costs_uses_last_month_end_rank_and_stops_at_the_lake_end():
     d = pd.bdate_range("2025-10-01", "2025-12-31")
     bars = pd.concat([_bars(d, "AAA"), _bars(d, "BBB")])
     last_oct = d[d.month == 10][-1]
     uni = pd.DataFrame({"date": [d[0], last_oct, d[-1]], "symbol": ["BBB", "AAA", "BBB"],
                         "rank": [1, 1, 1]})
     out = c.nse_costs(bars, uni)
-    # BBB ranked only on Oct 1 (not month end) and Dec 31 (after the lake end): left out
-    assert out["symbol"].tolist() == ["AAA"] and out["month"].tolist() == ["2025-10"]
+    # AAA ranked at the end of October: measured in November, only up to the lake end (Nov 26).
+    # BBB ranked only on Oct 1 (not a month end) and Dec 31 (after the lake end): left out
+    assert out["symbol"].tolist() == ["AAA"] and out["month"].tolist() == ["2025-11"]
+    assert out["days"].tolist() == [len(d[(d.month == 11) & (d.day <= 26)])]
     assert set(out.columns) >= {"roll", "cs", "ar", "amihud", "impact_100000", "impact_1000000"}
 
 
@@ -53,3 +55,20 @@ def test_constant_baseline_is_the_bar_a_useless_estimator_meets():
     s = c.score(df)
     gap = s["cs"]["calibrated_median_abs_log"] - s["constant"]["calibrated_median_abs_log"]
     assert abs(gap) < 0.2
+
+
+def test_stock_months_with_an_action_day_are_left_out():
+    d = pd.bdate_range("2025-09-01", "2025-10-31")
+    bars = _bars(d, "AAA").assign(action=False)
+    bars.loc[bars["date"] == d[d.month == 10][3], "action"] = True
+    uni = pd.DataFrame({"date": [d[d.month == 9][-1]], "symbol": ["AAA"], "rank": [5]})
+    out = c.nse_costs(bars, uni)
+    assert out.empty and out.attrs["dropped"]["action"] == 1
+
+
+def test_symbol_map_follows_rename_chains(tmp_path):
+    (tmp_path / "_ref").mkdir()
+    (tmp_path / "_ref" / "symbolchange.csv").write_text(
+        "NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\n"
+        " X LTD,AAA,BBB,01-JAN-2015\n X LTD,BBB,CCC,01-JAN-2020\n")
+    assert c.symbol_map(tmp_path) == {"AAA": "CCC", "BBB": "CCC"}
