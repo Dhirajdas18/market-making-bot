@@ -20,7 +20,8 @@ def clean(q: pd.DataFrame) -> tuple[pd.DataFrame, int]:
 def quoted(q: pd.DataFrame, tick: float | None = None) -> pd.DataFrame:
     """Mid and quoted spread for each quote."""
     mid = (q["bid"] + q["ask"]) / 2
-    out = pd.DataFrame({"ts": q["ts"].to_numpy(), "mid": mid.to_numpy(),
+    out = pd.DataFrame({"ts": q["ts"].to_numpy(), "bid": q["bid"].to_numpy(),
+                        "ask": q["ask"].to_numpy(), "mid": mid.to_numpy(),
                         "spread_bp": ((q["ask"] - q["bid"]) / mid * 1e4).to_numpy()})
     if tick:
         out["spread_ticks"] = np.rint((q["ask"] - q["bid"]).to_numpy() / tick)
@@ -35,8 +36,9 @@ def time_weighted(x: np.ndarray, ts: np.ndarray, end: int) -> float:
 
 
 def match(trades: pd.DataFrame, qt: pd.DataFrame) -> pd.DataFrame:
-    """Each trade with the mid of the last quote stamped strictly before it."""
-    m = pd.merge_asof(trades.sort_values("ts"), qt[["ts", "mid"]].sort_values("ts"), on="ts",
+    """Each trade with the bid, ask and mid of the last quote stamped strictly before it."""
+    cols = [c for c in ("ts", "bid", "ask", "mid") if c in qt]
+    m = pd.merge_asof(trades.sort_values("ts"), qt[cols].sort_values("ts"), on="ts",
                       allow_exact_matches=False, direction="backward")
     return m.dropna(subset=["mid"]).reset_index(drop=True)
 
@@ -77,5 +79,37 @@ def impact_bp(m, m_h, s):
 def roll_bp(prices: np.ndarray) -> float:
     """Roll (1984): spread = 2·√(−cov(Δp_t, Δp_t−1)), in bp of the mean price; NaN if cov >= 0."""
     dp = np.diff(np.asarray(prices, dtype=float))
+    if len(dp) < 3:
+        return float("nan")
     c = np.cov(dp[1:], dp[:-1])[0, 1]
     return float(2 * np.sqrt(-c) / np.mean(prices) * 1e4) if c < 0 else float("nan")
+
+
+def day(q: pd.DataFrame, t: pd.DataFrame, tick: float, end: int) -> dict:
+    """One symbol-day: spread facts, taker orders with their costs, spread by UTC hour.
+
+    Orders in the last 60 s are left out (their mid 60 s later is not in the day).
+    """
+    q, crossed = clean(q)
+    qt = quoted(q, tick)
+    dur = np.diff(np.append(qt["ts"].to_numpy(), end)).astype(float)
+    hour = (qt["ts"].to_numpy() // 3_600_000) % 24
+    w = pd.DataFrame({"h": hour, "x": qt["spread_bp"].to_numpy() * dur, "d": dur})
+    w = w.groupby("h").sum()
+    o = match(taker_orders(t), qt)
+    o = o[o["ts"] <= end - max(HORIZONS_MS)].reset_index(drop=True)
+    p, m, s = o["price"].to_numpy(), o["mid"].to_numpy(), o["sign"].to_numpy()
+    orders = pd.DataFrame({"notional": p * o["qty"].to_numpy(), "eff": effective_bp(p, m, s),
+                           "at_touch": np.where(s > 0, o["worst"] <= o["ask"],
+                                                o["worst"] >= o["bid"])})
+    for h in HORIZONS_MS:
+        orders[f"imp{h // 1000}"] = impact_bp(m, mid_after(qt, o["ts"].to_numpy(), h), s)
+    tw = time_weighted
+    return {
+        "quotes": len(qt), "crossed": crossed, "trades": len(t), "orders": orders,
+        "spread_bp": tw(qt["spread_bp"].to_numpy(), qt["ts"].to_numpy(), end),
+        "spread_ticks": tw(qt["spread_ticks"].to_numpy(), qt["ts"].to_numpy(), end),
+        "one_tick": float(dur[qt["spread_ticks"].to_numpy() == 1].sum() / dur.sum()),
+        "roll_bp": roll_bp(t["price"].to_numpy()),
+        "hourly_bp": (w["x"] / w["d"]).reindex(range(24)).tolist(),
+    }

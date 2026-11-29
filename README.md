@@ -12,7 +12,7 @@ derived results are committed. The code never places an order.)
 
 ## Features
 
-- [ ] Tick data and microstructure: spreads, trade signs, adverse selection
+- [x] Tick data and microstructure: spreads, trade signs, adverse selection
 - [ ] Avellaneda–Stoikov quoting from scratch, checked on a simulated market
 - [ ] A fill model with queue position, scored on real ticks
 - [ ] The backtest with dated fees and funding, and its once-only check
@@ -21,6 +21,39 @@ derived results are committed. The code never places an order.)
 - [ ] What a trade costs the reference model
 
 ## Findings
+
+### 1. A fill at the best price loses money before fees
+
+<table><tr>
+<td><a href="docs/img/decomposition.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/decomposition.png"><img src="docs/img/decomposition.gif" alt="Spread earned at the best price against the mid move in 60 seconds, per symbol"></picture></a></td>
+<td><a href="docs/img/impact.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/impact.png"><img src="docs/img/impact.gif" alt="Mid move after a trade by horizon, smallest and largest orders, per symbol"></picture></a></td>
+</tr></table>
+
+Every best bid/ask change and every trade on 16 seeded days of 2023 (two a month, 19 May to 17 Dec) for
+BTCUSDT, ETHUSDT and TRBUSDT perpetuals. TRBUSDT was picked by a rule fixed before any strategy work: the
+widest spread in basis points among the 30 most-traded others (a first rule, quote at 2+ ticks, fitted none
+of those 30). Each taker order is set against the last quote stamped before it; the mid
+1, 10 and 60 seconds later shows how much of the spread a maker keeps.
+
+- **The spread is one tick:** BTCUSDT quotes 0.1 apart 99.6% of the time (0.037 bp), ETHUSDT 99.7%
+  (0.056 bp), TRBUSDT 86.4% (4.18 bp).
+- **The move outweighs it:** a maker filled at the best price earns 0.015 bp on BTCUSDT and 0.060 bp on
+  ETHUSDT, then sees the mid move 1.39 bp against it within 60 s. On TRBUSDT it earns 1.60 and loses 2.56.
+- **Big orders are the problem:** BTCUSDT orders of ~30 USDT barely move the mid (−0.10 bp after 60 s);
+  orders of ~23,000 USDT move it 3.99 bp. Orders that walk past the best price are 12% of orders but
+  52% of the money traded.
+- **Fees come on top:** Binance charges makers a fee too, so a bot that quotes at the touch and waits
+  starts behind; the quoting model (next) has to pick where and when to quote.
+
+<table><tr>
+<td><a href="docs/img/hourly.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/hourly.png"><img src="docs/img/hourly.gif" alt="Quoted spread by hour of day relative to its median"></picture></a></td>
+<td><a href="docs/img/roll.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/roll.png"><img src="docs/img/roll.gif" alt="Roll estimate from trade prices against the true daily effective spread"></picture></a></td>
+</tr></table>
+
+- **Spreads widen in two afternoon hours:** BTCUSDT's spread is 1.30× its median at 13:00 UTC
+  and 1.24× at 16:00; ETHUSDT 1.31× at 16:00. Why is not tested here.
+- **Roll's estimate misses:** from trade prices alone it gives 0.12 bp for BTCUSDT against a true
+  quoted 0.037 and effective 1.24 (medians of days); on these markets it tracks neither.
 
 ## Quick start
 
@@ -34,7 +67,13 @@ uv run pytest
 ## Design
 
 - `src/mm/binance.py`: downloads Binance daily files with checksum checks, stores parquet, reads quotes and
-  trades.
+  trades; the seeded sample days.
+- `src/mm/micro.py`: quoted, effective and realised spread, the mid's move after a trade, taker orders
+  rebuilt from same-millisecond fills, crossed-book cleaning, Roll's estimate.
+- `src/mm/symbols.py`: tick sizes from the price grid, the volume ranking and the thin-symbol rule.
+- `src/mm/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.
+- Conventions: spreads in basis points of the mid; a trade's quote is the last one stamped strictly
+  before it; sizes in USDT notional; times are Binance's matching-engine times (UTC).
 - Data: Binance USD-M futures public files (data.binance.vision), local only.
 
 Research only, not investment advice. MIT licence.

@@ -69,3 +69,15 @@ def test_roll_recovers_bounce_spread():
 
 def test_roll_nan_when_covariance_positive():
     assert np.isnan(micro.roll_bp(np.cumsum(np.ones(100))))
+
+
+def test_day_on_tiny_case():
+    q = _q([[0, 1, 9.9, 1, 10.1, 1], [10_000, 2, 9.8, 1, 10.2, 1], [100_000, 3, 9.9, 1, 10.1, 1]])
+    t = pd.DataFrame({"ts": [5_000, 5_000, 6_000], "price": [10.1, 10.2, 9.9],
+                      "qty": [1.0, 1.0, 2.0], "sign": [1, 1, -1]})
+    d = micro.day(q, t, tick=0.1, end=200_000)
+    o = d["orders"]
+    assert len(o) == 2 and d["crossed"] == 0
+    assert o["at_touch"].tolist() == [False, True]  # buy walked to 10.2; sell at the bid
+    assert o["imp10"].tolist() == pytest.approx([0.0, 0.0])  # mid unchanged at 15 s / 16 s
+    assert d["spread_ticks"] == pytest.approx((2 * 10_000 + 4 * 90_000 + 2 * 100_000) / 200_000)

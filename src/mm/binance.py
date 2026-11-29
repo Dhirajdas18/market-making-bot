@@ -9,6 +9,7 @@ import hashlib
 import io
 import os
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -33,6 +34,12 @@ def _fetch(url: str) -> bytes:
         try:
             with urllib.request.urlopen(url, timeout=120) as r:
                 return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise FileNotFoundError(url) from e
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
         except OSError:
             if attempt == 3:
                 raise

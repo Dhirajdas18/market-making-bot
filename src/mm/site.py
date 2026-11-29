@@ -1,6 +1,7 @@
 """The market-making lab: one static page built from the committed derived data (docs/data)."""
 
 import datetime
+import json
 import re
 from pathlib import Path
 from string import Template
@@ -15,6 +16,7 @@ ICON = (
     "%3C/svg%3E"
 )
 HERE = Path(__file__).parent
+CHARTS = (HERE / "charts.js").read_text(encoding="utf-8")
 PAGE = Template((HERE / "page.html").read_text(encoding="utf-8"))
 REPO = "https://github.com/Dhirajdas18/market-making-bot"
 
@@ -22,7 +24,64 @@ REPO = "https://github.com/Dhirajdas18/market-making-bot"
 def micro_section(d: dict) -> str:
     if "micro" not in d:
         return '<p class="note">The first measurements are being built.</p>'
-    raise NotImplementedError
+    m = d["micro"]
+    rows = []
+    for sym in m["symbols"]:
+        x, c = m["stats"][sym], m["stats"][sym]["cost"]
+        rows.append(
+            f'<tr><th scope="row">{sym}</th><td>{x["spread_bp"]:.3f}</td>'
+            f'<td>{x["spread_ticks"]:.2f}</td><td>{x["one_tick"]:.0%}</td>'
+            f'<td>{x["at_touch"]:.0%}</td><td>{c["effective"]:.3f}</td>'
+            f'<td>{c["impact_60s"]:.3f}</td><td>{c["realised_60s"]:+.3f}</td></tr>')
+    days = m["days"]
+    opts = "".join(f'<option value="{s}">{s}</option>' for s in m["symbols"])
+    return f"""
+<h3 id="spread">Spreads and what a maker keeps</h3>
+<p class="note">How to read it: {len(days)} sample days ({days[0]} to {days[-1]}) of every best
+bid/ask change and every trade on Binance USD-M perpetuals. Spread is the time-weighted gap between
+the best ask and bid. Effective spread is what a taker paid over the mid, both ways. The mid move
+is how far the mid went the taker’s way in the next 60 s: the maker’s adverse selection. What the
+maker kept (realised) is the difference. All in basis points of the mid, weighted by order size.
+{m["symbols"][2]} is the thinner symbol, picked by a rule fixed in advance (the widest spread in
+basis points among the 30 most-traded others; volume rank {m["thin_rank"]}).</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Spreads and costs">
+<table class="data"><thead><tr><th scope="col">Symbol</th><th scope="col">Spread (bp)</th>
+<th scope="col">In ticks</th><th scope="col">Time at 1 tick</th>
+<th scope="col">Orders at the touch</th><th scope="col">Effective (bp)</th>
+<th scope="col">Mid move 60 s (bp)</th><th scope="col">Maker kept (bp)</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>
+<p class="note">Below: only fills at the best price, the ones a maker quoting there gets. The
+spread it earns against how far the mid moves against it in the next 60 seconds.</p>
+<div id="c-decomp" class="sim-chart short" role="img"
+     aria-label="Spread earned at the best price against the mid move after the fill"></div>
+<h3 id="impact">Bigger orders move the price more</h3>
+<p class="note">How to read it: the average mid move the taker’s way after a trade, 1 to 60
+seconds later, for each fifth of orders by size. A maker filled by the biggest orders loses the
+most.</p>
+<div class="calc"><div class="calc-controls"><label>Symbol <select id="mi-sym">{opts}</select>
+</label></div></div>
+<div id="c-impact" class="sim-chart" role="img"
+     aria-label="Mid move after a trade by order size and horizon"></div>
+<h3 id="hourly">Spread through the day</h3>
+<p class="note">How to read it: the quoted spread in each UTC hour against the symbol’s own
+median, averaged over the sample days.</p>
+<div id="c-hourly" class="sim-chart short" role="img"
+     aria-label="Quoted spread by hour of day"></div>
+<h3 id="roll">Can the spread be guessed from trade prices alone?</h3>
+<p class="note">How to read it: Roll’s 1984 estimate uses only how trade prices bounce between bid
+and ask. Each dot is a day; on the dashed line the guess equals the true effective spread. Days
+where the formula gives no answer (prices trending) are left out.</p>
+<div id="c-roll" class="sim-chart" role="img" aria-label="Roll estimate against true spread"></div>
+""" + charts_js(m)
+
+
+def charts_js(m: dict) -> str:
+    """The charts (charts.js), drawn in the browser from the saved numbers."""
+    data = {"symbols": m["symbols"], "stats": {
+        s: {k: m["stats"][s][k] for k in ("cost", "touch", "by_size", "hourly_bp",
+                                          "spread_bp", "roll_vs_true")} for s in m["symbols"]}}
+    return ('<script id="mm-charts" type="application/json">' + json.dumps(data) + "</script>\n"
+            "<script>\n" + CHARTS + "</script>")
 
 
 SECTIONS = [
