@@ -32,13 +32,15 @@ derived results are committed. The code never places an order.)
 Every best bid/ask change and every trade on 16 seeded days of 2023 (two a month, 19 May to 17 Dec) for
 BTCUSDT, ETHUSDT and TRBUSDT perpetuals. TRBUSDT was picked by a rule fixed before any strategy work: the
 widest spread in basis points among the 30 most-traded others (a first rule, quote at 2+ ticks, fitted none
-of those 30). Each taker order is set against the last quote stamped before it; the mid
+of the 27 with data). Each taker order is set against the last quote stamped before it; the mid
 1, 10 and 60 seconds later shows how much of the spread a maker keeps.
 
 - **The spread is one tick:** BTCUSDT quotes 0.1 apart 99.6% of the time (0.037 bp), ETHUSDT 99.7%
   (0.056 bp), TRBUSDT 86.4% (4.18 bp).
-- **The move outweighs it:** a maker filled at the best price earns 0.015 bp on BTCUSDT and 0.060 bp on
-  ETHUSDT, then sees the mid move 1.39 bp against it within 60 s. On TRBUSDT it earns 1.60 and loses 2.56.
+- **The move outweighs it:** a maker filled at the best price earns 0.015 bp on BTCUSDT and 0.061 bp on
+  ETHUSDT, then sees the mid move 1.40 bp against it within 60 s. On TRBUSDT it earns 1.61 and loses 2.51.
+  Leaving out the 1–2% of orders in a millisecond where both sides traded (their quote may be stale)
+  changes these by under 0.3 bp.
 - **Big orders are the problem:** BTCUSDT orders of ~30 USDT barely move the mid (−0.10 bp after 60 s);
   orders of ~23,000 USDT move it 3.99 bp. Orders that walk past the best price are 12% of orders but
   52% of the money traded.
@@ -53,7 +55,8 @@ of those 30). Each taker order is set against the last quote stamped before it; 
 - **Spreads widen in two afternoon hours:** BTCUSDT's spread is 1.30× its median at 13:00 UTC
   and 1.24× at 16:00; ETHUSDT 1.31× at 16:00. Why is not tested here.
 - **Roll's estimate misses:** from trade prices alone it gives 0.12 bp for BTCUSDT against a true
-  quoted 0.037 and effective 1.24 (medians of days); on these markets it tracks neither.
+  quoted 0.037 and effective 1.24 (medians of days); on these markets it tracks neither. It is fed
+  every fill, so one big order stepping through price levels pulls it down.
 
 ## Quick start
 

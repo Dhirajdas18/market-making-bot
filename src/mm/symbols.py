@@ -5,8 +5,9 @@ fit zone, the one with the widest median daily time-weighted quoted spread in ba
 the first four sample days. Candidates come from Binance's own bookTicker file listing, so symbols
 delisted since 2023 are included.
 
-A first rule (the most-traded symbol quoting at 2 ticks or more) found none in the top 100: with
-the tick sizes measured correctly, every liquid perpetual quotes at 1 tick almost all the time.
+A first rule (the most-traded symbol quoting at 2 ticks or more) found none: with the tick sizes
+measured correctly, every liquid perpetual quotes at 1 tick almost all the time (`mm report micro`
+prints the count).
 """
 
 import re

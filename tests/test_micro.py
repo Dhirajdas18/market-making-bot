@@ -81,3 +81,13 @@ def test_day_on_tiny_case():
     assert o["at_touch"].tolist() == [False, True]  # buy walked to 10.2; sell at the bid
     assert o["imp10"].tolist() == pytest.approx([0.0, 0.0])  # mid unchanged at 15 s / 16 s
     assert d["spread_ticks"] == pytest.approx((2 * 10_000 + 4 * 90_000 + 2 * 100_000) / 200_000)
+
+
+def test_orders_in_a_ms_where_both_sides_traded_are_flagged():
+    q = _q([[0, 1, 9.9, 1, 10.1, 1], [5_000, 2, 9.7, 1, 9.9, 1], [100_000, 3, 9.9, 1, 10.1, 1]])
+    t = pd.DataFrame({"ts": [5_000, 7_000, 7_000, 9_000], "price": [9.9, 9.9, 9.7, 9.9],
+                      "qty": [1.0, 1.0, 1.0, 1.0], "sign": [1, 1, -1, 1]})
+    o = micro.day(q, t, tick=0.1, end=200_000)["orders"]
+    # only 7 000 (both sides traded in one ms) is flagged; a quote change in the order's own ms is
+    # normal (the trade itself changes the book), and flagging on price would select on the outcome
+    assert o["ambiguous"].tolist() == [False, True, True, False]

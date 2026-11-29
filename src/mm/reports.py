@@ -133,8 +133,12 @@ def summarise(days: list[dict], orders: pd.DataFrame) -> dict:
         cost[f"realised_{h // 1000}s"] = cost["effective"] - cost[f"impact_{h // 1000}s"]
     t = orders[orders["at_touch"]]
     tw_ = t["notional"].to_numpy()
+    c = t[~t["ambiguous"]]
     touch = {"effective": _wmean(t["eff"], tw_), "impact_60s": _wmean(t["imp60"], tw_),
-             "notional_share": float(tw_.sum() / w.sum())}
+             "notional_share": float(tw_.sum() / w.sum()),
+             "ambiguous_share": float(orders["ambiguous"].mean()),
+             "clean_effective": _wmean(c["eff"], c["notional"]),
+             "clean_impact_60s": _wmean(c["imp60"], c["notional"])}
     touch["realised_60s"] = touch["effective"] - touch["impact_60s"]
     q = pd.qcut(orders["notional"], 5, labels=False, duplicates="drop")
     by_size = []
@@ -170,7 +174,7 @@ def micro_report(out: Path) -> dict:
     thin, rank, tried = thin_symbol()
     syms = [*symbols.MAJORS, thin]
     days = binance.sample_days()
-    res = {}
+    res, orders_walk = {}, {}
     for sym in syms:
         per_day, all_orders = [], []
         for d in days:
@@ -178,7 +182,11 @@ def micro_report(out: Path) -> dict:
             r["eff_bp"] = _wmean(o["eff"], o["notional"])
             per_day.append(r)
             all_orders.append(o)
-        res[sym] = summarise(per_day, pd.concat(all_orders, ignore_index=True))
+        allo = pd.concat(all_orders, ignore_index=True)
+        res[sym] = summarise(per_day, allo)
+        walk = ~allo["at_touch"]
+        orders_walk[sym] = (float(walk.mean()),
+                            float(allo.loc[walk, "notional"].sum() / allo["notional"].sum()))
     payload = {"symbols": syms, "days": [d.isoformat() for d in days], "thin_rank": rank,
                "thin_tried": tried, "stats": res}
     DOCS.mkdir(parents=True, exist_ok=True)
@@ -187,7 +195,9 @@ def micro_report(out: Path) -> dict:
     p = {"sample days": f"{len(days)} ({days[0]} to {days[-1]})",
          "thin pick": f"{thin} (volume rank {rank}; {len(tried)} candidates measured)",
          "candidates at 2+ ticks (first rule)":
-             f"{sum((t['median_ticks'] or 0) >= 2 for t in tried)} of {len(tried)}"}
+             f"{sum((t['median_ticks'] or 0) >= 2 for t in tried)} of "
+             f"{sum(v is not None and v == v for v in (t['median_bp'] for t in tried))} "
+             f"measured ({len(tried)} in the top 30; the rest have no files those days)"}
     for sym in syms:
         s, c = res[sym], res[sym]["cost"]
         p[sym] = (f"tick {'/'.join(f'{t:g}' for t in s['ticks'])}; spread {s['spread_bp']:.3f} bp "
@@ -203,11 +213,15 @@ def micro_report(out: Path) -> dict:
         p[f"{sym} at the touch"] = (f"{tc['notional_share']:.1%} of notional; effective "
                                     f"{tc['effective']:.3f}, impact 60s {tc['impact_60s']:.3f}, "
                                     f"realised 60s {tc['realised_60s']:+.3f}")
+        p[f"{sym} at the touch, without ms where both sides traded"] = (
+            f"{tc['ambiguous_share']:.1%} of orders left out; "
+            f"effective {tc['clean_effective']:.3f}, "
+            f"impact 60s {tc['clean_impact_60s']:.3f}")
         hb = np.array(s["hourly_bp"]) / s["spread_bp"]
         top2 = np.argsort(hb)[-2:][::-1]
         p[f"{sym} widest hours (UTC)"] = ", ".join(f"{h}:00 {hb[h]:.2f}x median" for h in top2)
-        p[f"{sym} walking orders"] = (f"{1 - s['at_touch']:.1%} of orders, "
-                                      f"{1 - tc['notional_share']:.1%} of notional")
+        walk = orders_walk[sym]
+        p[f"{sym} walking orders"] = f"{walk[0]:.1%} of orders, {walk[1]:.1%} of notional"
         p[f"{sym} by size"] = "; ".join(
             f"Q{b['quintile']} ~{b['median_notional']:,.0f} USDT eff {b['effective']:.2f} "
             f"imp60 {b['impact_60s']:.2f}" for b in s["by_size"])

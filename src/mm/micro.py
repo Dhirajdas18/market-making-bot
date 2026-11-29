@@ -38,7 +38,8 @@ def time_weighted(x: np.ndarray, ts: np.ndarray, end: int) -> float:
 def match(trades: pd.DataFrame, qt: pd.DataFrame) -> pd.DataFrame:
     """Each trade with the bid, ask and mid of the last quote stamped strictly before it."""
     cols = [c for c in ("ts", "bid", "ask", "mid") if c in qt]
-    m = pd.merge_asof(trades.sort_values("ts"), qt[cols].sort_values("ts"), on="ts",
+    m = pd.merge_asof(trades.sort_values("ts", kind="stable"),
+                      qt[cols].sort_values("ts", kind="stable"), on="ts",
                       allow_exact_matches=False, direction="backward")
     return m.dropna(subset=["mid"]).reset_index(drop=True)
 
@@ -102,6 +103,9 @@ def day(q: pd.DataFrame, t: pd.DataFrame, tick: float, end: int) -> dict:
     orders = pd.DataFrame({"notional": p * o["qty"].to_numpy(), "eff": effective_bp(p, m, s),
                            "at_touch": np.where(s > 0, o["worst"] <= o["ask"],
                                                 o["worst"] >= o["bid"])})
+    # When both sides traded in one ms, the quote "strictly before" may be stale for the later
+    # one (order inside a ms is unknown). Flagged, not dropped: a sensitivity check.
+    orders["ambiguous"] = o.groupby("ts")["sign"].transform("nunique").to_numpy() > 1
     for h in HORIZONS_MS:
         orders[f"imp{h // 1000}"] = impact_bp(m, mid_after(qt, o["ts"].to_numpy(), h), s)
     tw = time_weighted
