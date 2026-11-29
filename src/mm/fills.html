@@ -4,9 +4,12 @@ joins the back of the best bid and of the best ask and rests for 60 seconds at i
 does not publish where each order sits in the queue, so a fill can only be bounded. Lowest: it fills
 only when a trade goes through its price. Highest: it fills on any trade at its price. In between:
 the queue ahead of it must trade first (FIFO), or the same but never more ahead of it than the book
-shows at that price (capped). Maker gain is the mid 60 s later against the fill price.</p>
+shows at that price (capped). Gain is the mid 60 s after the fill against the fill price; per order
+placed, an order that never filled counts as 0, so the truth lies between the lowest and highest
+rule.</p>
 <div class="calc"><div class="calc-controls"><label>Show <select id="fi-metric">
-<option value="fill_rate">Share filled</option><option value="markout_60s">Gain 60 s after a fill</option>
+<option value="fill_rate">Share filled</option><option value="per_order_60s">Gain per order placed</option>
+<option value="markout_60s">Gain 60 s after a fill</option>
 <option value="markout_1s">Gain 1 s after a fill</option></select></label></div></div>
 <div id="c-fillrules" class="sim-chart" role="img" aria-label="Fill rate or gain per fill by fill rule and symbol"></div>
 <h3 id="intensity">How often trades reach a given distance</h3>

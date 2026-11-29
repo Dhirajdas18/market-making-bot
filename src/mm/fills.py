@@ -76,6 +76,7 @@ def simulate_fills(orders: pd.DataFrame, q: pd.DataFrame, trades: pd.DataFrame, 
         cap = np.full(len(at_ts), ahead0)
         if seen.any():
             sts = qts[qa:qb][seen]
+            # trades in the same ms as a view count as before it: errs toward more queue ahead
             v_s = np.concatenate([[0.0], cum])[np.searchsorted(at_ts, sts, "right")]
             run = np.minimum.accumulate(qqty[qa:qb][seen] + v_s)  # qty_s + V(s), running min
             k = np.searchsorted(sts, at_ts, "right") - 1  # last book view at or before each trade
@@ -92,7 +93,7 @@ def markout_bp(price: np.ndarray, side: str, mid_later: np.ndarray) -> np.ndarra
 
 def reach_rates(q: pd.DataFrame, trades: pd.DataFrame, deltas_bp: np.ndarray, start: int, end: int,
                 dt_ms: int = 1000) -> np.ndarray:
-    """λ(δ): fills per second a quote δ bp beyond the mid would see from trades reaching it.
+    """λ(δ): the chance per second-long step that a trade reaches δ bp beyond the mid (capped at 1).
 
     Steps of dt from `start`: per step, the deepest sell below and the highest buy above the
     step-start mid (trades stamped after the step start, up to its end). A trade exactly at δ

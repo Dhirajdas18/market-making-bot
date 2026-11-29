@@ -456,24 +456,34 @@ def fills_report(out: Path) -> dict:
         for r in fills.RULES:
             f = o[f"t_{r}"].notna()
             wait = (o.loc[f, f"t_{r}"] - o.loc[f, "t0"]) / 1000
+            early = f & (o["t_through"].isna() | (o[f"t_{r}"] < o["t_through"]))
             rules[r] = {"fill_rate": float(f.mean()), "median_wait_s": float(wait.median()),
-                        **{f"markout_{h}s": float(o.loc[f, f"mk{h}_{r}"].mean()) for h in MARK_S}}
+                        **{f"markout_{h}s": float(o.loc[f, f"mk{h}_{r}"].mean()) for h in MARK_S},
+                        # per placement: unfilled orders count as 0
+                        "per_order_60s": float(o[f"mk60_{r}"].fillna(0).mean()),
+                        "share_before_through": float(early.sum() / f.sum()),
+                        "markout_before_through": float(o.loc[early, f"mk60_{r}"].mean())
+                        if early.any() else float("nan")}
+        thr = o["t_through"].notna()
+        through_mk = float(o.loc[thr, "mk60_through"].mean())
         lo = d > 0  # δ = 0 counts any trade at all; the fit is for distances beyond the mid
         A, k = fills.fit_intensity(d[lo], rates.mean(axis=0)[lo])
-        errs, preds = [], []
+        errs, preds, zeros = [], [], 0
         for fit_days, test_days in fills.day_blocks(list(range(len(days))), 4):
             a_, k_ = fills.fit_intensity(d[lo], rates[fit_days].mean(axis=0)[lo])
             obs = rates[test_days].mean(axis=0)
             pred = a_ * np.exp(-k_ * d)
             okk = (obs > 0) & lo
             errs.append(float(np.median(np.abs(np.log(pred[okk] / obs[okk])))))
+            zeros += int(((obs == 0) & lo).sum())
             preds.append({"test_days": test_days, "pred": pred.tolist(), "obs": obs.tolist()})
         fit_all = A * np.exp(-k * d)
         obs_all = rates.mean(axis=0)
         ok_all = (obs_all > 0) & lo
         res[sym] = {"orders": len(o), "rules": rules, "A": A, "k": k, "deltas": d.tolist(),
                     "obs": obs_all.tolist(), "fit": fit_all.tolist(), "blocks": preds,
-                    "heldout_err": float(np.median(errs)),
+                    "heldout_err": float(np.median(errs)), "block_errs": errs,
+                    "through_markout_60s": through_mk,
                     "insample_err": float(np.median(np.abs(np.log(fit_all[ok_all]
                                                                   / obs_all[ok_all]))))}
         rr = res[sym]["rules"]
@@ -481,6 +491,12 @@ def fills_report(out: Path) -> dict:
                                                    for r in fills.RULES)
         pr[f"{sym} median wait (s)"] = ", ".join(f"{r} {rr[r]['median_wait_s']:.1f}"
                                                   for r in fills.RULES)
+        pr[f"{sym} gain per placement, 60s (bp, unfilled = 0)"] = ", ".join(
+            f"{r} {rr[r]['per_order_60s']:+.2f}" for r in fills.RULES)
+        pr[f"{sym} fills without a trade-through"] = ", ".join(
+            f"{r} {rr[r]['share_before_through']:.0%} of fills at "
+            f"{rr[r]['markout_before_through']:+.2f}"
+            for r in ("fifo", "capped", "touch")) + f"; traded-through fills {through_mk:+.2f}"
         for h in MARK_S:
             pr[f"{sym} markout {h}s (bp)"] = ", ".join(f"{r} {rr[r][f'markout_{h}s']:+.2f}"
                                                        for r in fills.RULES)
@@ -488,6 +504,8 @@ def fills_report(out: Path) -> dict:
                                   f"x{np.exp(res[sym]['heldout_err']):.2f}, on fitted days "
                                   f"x{np.exp(res[sym]['insample_err']):.2f} "
                                   f"({len(o):,} placements)")
+        pr[f"{sym} held-out blocks"] = (", ".join(f"x{np.exp(e):.2f}" for e in errs)
+                                        + f"; zero-rate cells left out {zeros}")
         pr[f"{sym} observed / fit"] = ", ".join(
             f"{dd:g} bp x{ob / fi:.2f}" for dd, ob, fi in zip(d, obs_all, fit_all, strict=True)
             if dd in (d[1], d[len(d) // 2], d[-1]))
@@ -507,15 +525,15 @@ def _fills_charts(out: Path, d: dict) -> None:
     for j, r in enumerate(fills.RULES):
         a1.bar(x + (j - 1.5) * w, [st[s]["rules"][r]["fill_rate"] * 100 for s in syms], w,
                color=c[j], label=names[r])
-        a2.bar(x + (j - 1.5) * w, [st[s]["rules"][r]["markout_60s"] for s in syms], w,
+        a2.bar(x + (j - 1.5) * w, [st[s]["rules"][r]["per_order_60s"] for s in syms], w,
                color=c[j])
     a1.set_xticks(x, syms)
     a2.set_xticks(x, syms)
     a1.set_ylabel("Filled within 60 s (%)")
-    a2.set_ylabel("Maker gain 60 s after the fill (bp)")
+    a2.set_ylabel("Gain per order placed, 60 s on (bp)")
     a2.axhline(0, color=plots.TEXT, lw=0.8)
     a1.set_title("How often a quote at the best price fills", loc="left")
-    a2.set_title("…and what each fill earns", loc="left")
+    a2.set_title("…and what each order placed earns", loc="left")
     fig.legend(*a1.get_legend_handles_labels(), loc="lower center", ncol=4, frameon=False,
                fontsize=9)
     fig.tight_layout(rect=(0, 0.08, 1, 1))

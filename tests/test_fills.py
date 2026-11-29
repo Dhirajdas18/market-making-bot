@@ -98,3 +98,24 @@ def test_day_blocks_never_share_a_day():
     for fit, test in blocks:
         assert not set(fit) & set(test) and len(test) == 4 and len(fit) == 12
     assert sorted(d for _, t in blocks for d in t) == days
+
+
+def test_capped_counts_trades_before_a_book_view():
+    # 5 ahead; 2 trade at 1 200; at 1 500 the book shows 1 left -> 2 more were cancelled ahead
+    q = _q([[0, 1, 10.0, 5, 10.1, 5], [1500, 2, 10.0, 1, 10.1, 5]])
+    t = _t([[1200, 10.0, 2, -1], [2000, 10.0, 1, -1], [2500, 10.0, 1, -1]])
+    r = _one(q, t)
+    assert r["t_capped"] == 2500  # ahead capped at 1 + 2 = 3, plus our 1: needs 4 traded
+    assert np.isnan(r["t_fifo"])  # needs 6
+
+
+def test_same_ms_trade_and_book_view_errs_toward_more_queue():
+    # a trade and the book view after it share a ms: counting the trade in V(s) keeps the cap at 5
+    q = _q([[0, 1, 10.0, 5, 10.1, 5], [1500, 2, 10.0, 3, 10.1, 5]])
+    t = _t([[1500, 10.0, 2, -1], [2000, 10.0, 1, -1], [3000, 10.0, 2, -1]])
+    assert np.isnan(_one(q, t)["t_capped"])  # 5 traded < 5 ahead + 1
+
+
+def test_markout_sign():
+    assert fills.markout_bp(np.array([100.0]), "bid", np.array([100.01]))[0] == pytest.approx(1)
+    assert fills.markout_bp(np.array([100.0]), "ask", np.array([100.01]))[0] == pytest.approx(-1)
