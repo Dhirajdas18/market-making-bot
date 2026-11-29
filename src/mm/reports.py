@@ -760,15 +760,17 @@ def live_report(out: Path) -> dict:
         lat = info["latency_ms"]
         st = steps.reduce_day(q, tr, lat, start=info["first_t"], end=info["next_t"] + lat)
         fund = [(int(k), v) for k, v in info["funding"].items()]
-        hours = info["steps"] / 3600
         for name, r in info["results"].items():
             if r.get("reason") == "loss":
                 match = "stopped by the loss limit (replay not comparable)"
             else:
                 off = engine.run_day(st, info["params"][name], fund)
-                same = "same" if abs(off["pnl"] - r["pnl"]) < 1e-6 else "DIFFERENT"
-                match = f"replay {off['pnl']:+.4f} ({same})"
+                ok = abs(off["pnl"] - r["pnl"]) < 1e-6 and off["fills"] == r["fills"]
+                match = (f"live {r['pnl']:+.4f}, replay {off['pnl']:+.4f}, {off['fills']} fills "
+                         f"({'same' if ok else 'DIFFERENT'})")
             sym = info["symbol"]
+            hours = (info["steps"] if "stopped_at" not in r else
+                     (r["stopped_at"] - info["first_t"]) // 1000 + 1) / 3600
             ref_fit = bt[sym]["variants"][name]["mean"] / 24
             ref_chk = (chk[sym]["mean"] / 24 if chk[sym]["chosen"] == name else None)
             rows.append({"session": path.parent.name, "symbol": sym, "variant": name,
@@ -787,7 +789,10 @@ def live_report(out: Path) -> dict:
             f"{lg['trade'].get('p50', float('nan')):.0f} p95 "
             f"{lg['trade'].get('p95', float('nan')):.0f}"
             f"; {lg['books']:,} books, {lg['trades']:,} trades, out of order "
-            f"{lg['book_out_of_order']}")
+            f"{lg['book_out_of_order']}; reconnects {lg.get('reconnects', 'not recorded')}, "
+            f"arrived after their window was settled: books "
+            f"{lg.get('late_books', 'not recorded')}, trades "
+            f"{lg.get('late_trades', 'not recorded')}")
     (DOCS / "live.json").write_text(json.dumps(_nulls({"rows": rows})))
     _live_chart(out, rows)
     return pr

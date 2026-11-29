@@ -122,3 +122,41 @@ def test_a_lagging_trade_stream_does_not_change_the_result():
     st = steps.reduce_day(q, tr, 250, start=s.first_t, end=s.next_t + 250)
     off = engine.run_day(st, dict(s.params["a"], tick=0.1), funding=[])
     assert res["a"]["pnl"] == pytest.approx(off["pnl"]) and res["a"]["fills"] == off["fills"]
+
+
+def test_a_silent_market_stream_is_stale_and_late_trades_are_counted():
+    """Review: staleness watched the book stream only, and a trade arriving after its window was
+    settled was dropped live without a trace (the replay still uses it)."""
+    books, trades = _feed(3)
+    s = live.Session({"a": dict(P)}, latency_ms=250)
+    s.on_book(*books[0], recv=books[0][0])
+    s.on_trade(*trades[0], recv=trades[0][0])
+    s.on_book(*books[1], recv=books[0][0] + 6000)  # book keeps flowing, market goes quiet
+    assert s.stale(now_local=books[0][0] + 6000)
+    s2 = live.Session({"a": dict(P)}, latency_ms=250)
+    for b in books:
+        s2.on_book(*b, recv=b[0])
+    for t in trades[:-50]:
+        s2.on_trade(*t, recv=t[0])
+    s2.advance(books[-1][0])
+    for t in trades[-50:]:  # these windows are already settled
+        s2.on_trade(*t, recv=t[0] + 10_000)
+    assert s2.lags()["late_trades"] > 0
+
+
+def test_funding_inside_a_session_matches_the_replay():
+    books, trades = _feed(4)
+    ft = (books[len(books) // 2][0] // 1000) * 1000
+    s = live.Session({"a": dict(P, gamma=0.01, pull=False)}, latency_ms=250)
+    s.on_funding(ft, 0.001)
+    for b in books:
+        s.on_book(*b, recv=b[0])
+    for t in trades:
+        s.on_trade(*t, recv=t[0])
+    s.advance(books[-1][0])
+    res = s.finish()
+    assert s.applied == {ft}
+    q, tr = s.frames()
+    st = steps.reduce_day(q, tr, 250, start=s.first_t, end=s.next_t + 250)
+    off = engine.run_day(st, dict(s.params["a"], tick=0.1), funding=[(ft, 0.001)])
+    assert res["a"]["pnl"] == pytest.approx(off["pnl"]) and res["a"]["fills"] == off["fills"]

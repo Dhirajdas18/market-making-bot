@@ -167,18 +167,22 @@ sent. They keep the backtest's rules (one decision a second, quotes live 250 ms 
 the same fees) in exchange time, so a saved session can be replayed offline through the backtest code.
 Run on demand, one session at a time.
 
-- **The pick loses live, as it did in testing:** −16.24 USDT an hour (BTCUSDT, 60 minutes), −18.40
-  (BTCUSDT, 15 minutes) and −11.60 (ETHUSDT, 60 minutes), against −5.10 / −5.89 an hour on 2023 days
-  and −12.30 / −15.42 on the 2024 check days (one session each, no error range).
-- **The least-loss variant stays near its 2023 rate:** −0.15 and −1.13 an hour (BTCUSDT) and −1.34
-  (ETHUSDT), against −1.13 / −1.47 on 2023 days; 9 to 42 fills a session.
+- **The pick loses live, as it did in testing:** −16.25 USDT an hour (BTCUSDT, 60 minutes), −18.40
+  (BTCUSDT, 15 minutes) and −11.61 (ETHUSDT, 60 minutes), against −5.10 / −5.89 an hour on 2023 days
+  and −12.30 / −15.42 on the 2024 check days (one session each, no error range; day rates divided by 24).
+- **The least-loss variant loses little:** −0.15 and −1.13 an hour (BTCUSDT) and −1.34 (ETHUSDT), against
+  −1.13 / −1.47 on 2023 days; with 9 to 42 fills a session, too few to compare the rates.
 - **Sessions replay to the same result:** the ETHUSDT session and the 15-minute BTCUSDT session give
-  the same profit when replayed offline (to 4 decimals).
-- **A bug the first BTCUSDT hour found:** its replay gave 547 fills against 549 live (−16.20 against
-  −16.24 USDT). The bot stepped once either stream was 1 s past the window, so trades arriving late
-  behind the book stream could be missed. It now waits for both streams; a test with trades 1.5 s late
-  failed before the fix and passes after. The 15-minute session ran on the fixed code. An earlier BTCUSDT
-  hour was lost when the stream dropped; the bot now reconnects.
+  the same profit and fill count when replayed offline.
+- **A bug the first BTCUSDT hour found:** both variants differed from their replay (the pick 549 fills
+  and −16.24 USDT live against 547 and −16.20; the cautious one the same 14 fills but −0.1464 against
+  −0.1456, so a quote price differed too). The bot stepped once either stream was
+  1 s past the window, so a trade or a book arriving late behind the other stream could be missed. It now
+  waits for both streams; a test with trades 1.5 s late failed before the fix and passes after, and the
+  15-minute session ran on the fixed code. Which message was late in that hour can't be told: arrival
+  order wasn't saved. Sessions now count messages that arrive after their window was settled, and
+  reconnects. An earlier BTCUSDT hour was lost when the stream dropped; the bot now reconnects, and stops
+  as stale if either stream is silent for 5 s.
 - **Arrival delay:** messages arrive about 60 ms after Binance stamps them (95th percentile 163–207 ms;
   834 ms for the book stream in the first BTCUSDT hour), clock offset included: a quarter of the
   250 ms the backtest allows before a quote is live, before any order is even sent.

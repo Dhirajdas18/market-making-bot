@@ -44,27 +44,34 @@ class Session:
         self.steps_done = 0
         self.prev_mid = None
         self.last_book = None
-        self.last_recv = None
+        self.recv = {"book": None, "market": None}  # last local receive time per stream
         self.reconnects = 0
         self.market_t = None
+        self.late = {"books": 0, "trades": 0}  # arrived after their window was settled
 
     def on_book(self, T, u, bid, bq, ask, aq, recv):
         self.books.append((T, u, bid, bq, ask, aq, recv))
         self.book_t.append(T)
-        self.last_recv = recv
+        self.recv["book"] = recv
+        if self.steps_done and T <= self.next_t - 1000:
+            self.late["books"] += 1
         if self.first_t is None:
             self.first_t = self.next_t = (T // 1000 + 1) * 1000
 
     def on_trade(self, T, price, qty, sign, recv):
         self.trades.append((T, price, qty, sign, recv))
         self.trade_t.append(T)
-        self.on_market_time(T)
+        if self.steps_done and T <= self.next_t + self.lat:
+            self.late["trades"] += 1
+        self.on_market_time(T, recv)
 
     def on_funding(self, next_time: int, rate: float):
         self.funding[next_time] = rate  # the latest estimate before that time is what settles
 
-    def on_market_time(self, T: int) -> None:
+    def on_market_time(self, T: int, recv: int | None = None) -> None:
         self.market_t = T  # the market stream's clock: trades, plus mark price every second
+        if recv is not None:
+            self.recv["market"] = recv
 
     def horizon(self) -> int | None:
         """Stream time every window up to which is complete: the slower stream, less SLACK_MS."""
@@ -73,7 +80,8 @@ class Session:
         return min(self.book_t[-1], self.market_t) - SLACK_MS
 
     def stale(self, now_local: int) -> bool:
-        return self.last_recv is not None and now_local - self.last_recv > STALE_MS
+        # a stream not heard from yet holds back steps (horizon) rather than counting as stale
+        return any(r is not None and now_local - r > STALE_MS for r in self.recv.values())
 
     def advance(self, now_stream: int) -> None:
         """Process every step whose window has closed by `now_stream`."""
@@ -140,7 +148,8 @@ class Session:
 
         out_of_order = int(np.sum(np.diff(self.book_t) < 0)) if len(self.book_t) > 1 else 0
         return {"book": pct(bl), "trade": pct(tl), "book_out_of_order": out_of_order,
-                "books": len(bl), "trades": len(tl), "reconnects": self.reconnects}
+                "books": len(bl), "trades": len(tl), "reconnects": self.reconnects,
+                "late_books": self.late["books"], "late_trades": self.late["trades"]}
 
 
 def _ms() -> int:
@@ -174,7 +183,7 @@ async def run(symbol: str, minutes: float, params: dict[str, dict], loss_limit: 
         if d["e"] == "aggTrade":
             s.on_trade(d["T"], float(d["p"]), float(d["q"]), -1 if d["m"] else 1, _ms())
         elif d["e"] == "markPriceUpdate":
-            s.on_market_time(int(d["E"]))
+            s.on_market_time(int(d["E"]), _ms())
             s.on_funding(int(d["T"]), float(d["r"]))
 
     tasks = [asyncio.create_task(feed(PUBLIC.format(s=sym), on_book)),
