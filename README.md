@@ -17,7 +17,7 @@ the quoting simulator with your own settings and explore the tick-data measureme
 - [x] Avellaneda–Stoikov quoting from scratch, checked on a simulated market
 - [x] A fill model with queue position, scored on real ticks
 - [x] The backtest with dated fees and funding, and its once-only check
-- [ ] A live paper bot on the exchange stream
+- [x] A live paper bot on the exchange stream
 - [ ] Trading costs from daily bars, scored against true spreads
 - [ ] What a trade costs the reference model
 
@@ -157,6 +157,32 @@ seeded days of January–March 2024 were read once.
   count as through it. Comparing whole ticks moves the 2023 pick by under 0.6 USDT a day (BTCUSDT
   −122.49 to −122.01); the check is kept as it ran.
 
+### 5. Live, the bot keeps losing, and its sessions replay exactly
+
+<a href="docs/img/live.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/live.png"><img src="docs/img/live.gif" alt="Loss per hour of each live paper session beside the 2023 backtest and 2024 check rates"></picture></a>
+
+The two variants of finding 4 (the check's pick and the least-loss one) run on Binance's free public
+stream (best bid and ask, trades, mark price and funding), paper only: no account, no keys, no order
+sent. They keep the backtest's rules (one decision a second, quotes live 250 ms later, cautious fills,
+the same fees) in exchange time, so a saved session can be replayed offline through the backtest code.
+Run on demand, one session at a time.
+
+- **The pick loses live, as it did in testing:** −16.24 USDT an hour (BTCUSDT, 60 minutes), −18.40
+  (BTCUSDT, 15 minutes) and −11.60 (ETHUSDT, 60 minutes), against −5.10 / −5.89 an hour on 2023 days
+  and −12.30 / −15.42 on the 2024 check days (one session each, no error range).
+- **The least-loss variant stays near its 2023 rate:** −0.15 and −1.13 an hour (BTCUSDT) and −1.34
+  (ETHUSDT), against −1.13 / −1.47 on 2023 days; 9 to 42 fills a session.
+- **Sessions replay to the same result:** the ETHUSDT session and the 15-minute BTCUSDT session give
+  the same profit when replayed offline (to 4 decimals).
+- **A bug the first BTCUSDT hour found:** its replay gave 547 fills against 549 live (−16.20 against
+  −16.24 USDT). The bot stepped once either stream was 1 s past the window, so trades arriving late
+  behind the book stream could be missed. It now waits for both streams; a test with trades 1.5 s late
+  failed before the fix and passes after. The 15-minute session ran on the fixed code. An earlier BTCUSDT
+  hour was lost when the stream dropped; the bot now reconnects.
+- **Arrival delay:** messages arrive about 60 ms after Binance stamps them (95th percentile 163–207 ms;
+  834 ms for the book stream in the first BTCUSDT hour), clock offset included: a quarter of the
+  250 ms the backtest allows before a quote is live, before any order is even sent.
+
 ## Quick start
 
 ```bash
@@ -165,7 +191,9 @@ uv run mm report micro   # downloads the sample days into MM_DATA_DIR (default d
 uv run mm report model
 uv run mm report fills
 uv run mm report backtest   # 48 fit days; then `check` runs once (runs/check.json), `checkview` reads it
-# topics: micro, model, fills, backtest, check, checkview
+uv run mm paper --symbol BTCUSDT --minutes 60   # paper only: no account, no keys, no orders sent
+uv run mm report live       # saved sessions: results, offline replay, arrival delays
+# topics: micro, model, fills, backtest, check, checkview, live
 uv run python scripts/build_site.py  # site/index.html from docs/data
 uv run pytest
 ```
@@ -176,8 +204,8 @@ uv run pytest
   trades; the seeded sample days.
 - `src/mm/micro.py`: quoted, effective and realised spread, the mid's move after a trade, taker orders
   rebuilt from same-millisecond fills, crossed-book cleaning, Roll's estimate.
-- `src/mm/quoting.py`: Avellaneda–Stoikov reservation price and spread; GLFT exact (eigen-decomposition)
-  and closed-form quotes.
+- `src/mm/quoting.py`: Avellaneda–Stoikov reservation price and spread; GLFT exact (matrix exponential by
+  scaling and squaring) and closed-form quotes.
 - `src/mm/sim.py`: the simulated market (paper's procedure) with injectable random numbers; mulberry32.
 - `src/mm/lab.js`, `sim-ui.js`: the same quotes and simulator in the browser (checked against Python
   in node).
@@ -186,6 +214,9 @@ uv run pytest
 - `src/mm/steps.py`, `engine.py`, `backtest.py`: one row per second (book, deepest trades after the
   latency), the GLFT backtest (EWMA volatility, inventory cap, post-only, fees, funding, flatten), days,
   funding files and the twelve variants.
+- `src/mm/live.py`: the paper bot on Binance's public stream (book, trades, mark price and funding),
+  in exchange time so a saved session replays to the same result; reconnects on drops, stops on a stale
+  stream or a loss limit.
 - `src/mm/gate.py`: the luck gate and deflated Sharpe ratio, ported from the deflated-Sharpe repo.
 - `src/mm/symbols.py`: tick sizes from the price grid, the volume ranking and the thin-symbol rule.
 - `src/mm/reports.py`, `plots.py`, `site.py`: report numbers and charts, chart style, the lab page.

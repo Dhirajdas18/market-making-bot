@@ -204,6 +204,7 @@ async def run(symbol: str, minutes: float, params: dict[str, dict], loss_limit: 
     finally:
         for task in tasks:
             task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     return s, s.finish(reason)
 
 

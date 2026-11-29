@@ -795,7 +795,7 @@ def live_report(out: Path) -> dict:
 
 def _live_chart(out: Path, rows: list) -> None:
     c = plots.SERIES
-    rows = sorted(rows, key=lambda r: (r["symbol"], r["variant"]))
+    rows = sorted(rows, key=lambda r: (r["symbol"], r["variant"], -r["hours"]))
     fig, ax = plt.subplots(figsize=(8, 1.2 + 0.9 * len(rows)))
     y = np.arange(len(rows))
     sets = (("pnl_per_hour", "live paper session"), ("fit_per_hour", "2023 backtest days"),
@@ -804,10 +804,11 @@ def _live_chart(out: Path, rows: list) -> None:
         vals = [np.nan if r[key] is None else r[key] for r in rows]
         ax.barh(y + (j - 1) * 0.26, vals, 0.26, color=c[j], label=label)
     ax.axvline(0, color=plots.TEXT, lw=0.8)
-    ax.set_yticks(y, [f"{r['symbol']}\n{r['variant']}" for r in rows])
+    ax.set_yticks(y, [f"{r['symbol']} {r['variant']}\n{r['hours'] * 60:.0f}-min session"
+                      for r in rows])
     ax.invert_yaxis()
     ax.set_xlabel("USDT per hour (100 USDT orders)")
-    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=3, frameon=False)
+    ax.legend(fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=3, frameon=False)
     ax.set_title("Live paper loss per hour against the backtest", loc="left")
     fig.tight_layout()
     plots.save(fig, out, "live")

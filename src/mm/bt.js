@@ -35,12 +35,14 @@
   }
   function live() {
     if (!D.live) return;
-    const lab = D.live.map((r) => r.symbol.replace("USDT", "") + " " + r.variant.replace("-all", "").replace("-pull", " pull"));
-    const mk = (name, key, color) => ({ type: "bar", name, x: lab, y: D.live.map((r) => r[key]), marker: { color },
-      hovertemplate: "%{x}: %{y:+.2f} USDT/h<extra>" + name + "</extra>" });
+    const lab = D.live.map((r) => r.symbol.replace("USDT", "") + " " + r.variant.replace("-micro", "")
+      .replace("-all", "").replace("-pull", " pull") + ", " + Math.round(r.hours * 60) + " min");
+    const mk = (name, key, color) => ({ type: "bar", orientation: "h", name, y: lab,
+      x: D.live.map((r) => r[key]), marker: { color },
+      hovertemplate: "%{y}: %{x:+.2f} USDT/h<extra>" + name + "</extra>" });
     Plotly.react("c-bt-live", [mk("live", "pnl_per_hour", css("--accent")), mk("2023 days", "fit_per_hour", css("--muted")),
       mk("2024 check", "check_per_hour", css("--accent-2"))],
-      base({ tickangle: -30 }, { title: "USDT per hour" }, { barmode: "group" }), cfg);
+      base({ title: "USDT per hour" }, { autorange: "reversed", automargin: true }, { barmode: "group" }), cfg);
   }
   function draw() { variants(); parts(); check(); live(); }
   sel.addEventListener("change", variants);
