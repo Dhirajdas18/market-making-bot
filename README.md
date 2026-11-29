@@ -19,7 +19,7 @@ the quoting simulator with your own settings and explore the tick-data measureme
 - [x] The backtest with dated fees and funding, and its once-only check
 - [x] A live paper bot on the exchange stream
 - [x] Trading costs from daily bars, scored against true spreads
-- [ ] What a trade costs the reference model
+- [x] What a trade costs the reference model
 
 ## Findings
 
@@ -228,6 +228,24 @@ time-weighted from every quote on 6 seeded days of each month (714 days read). T
 - **Untested transfer:** a 1 lakh order is a median 1.2e−4 of an NSE stock's daily value, beyond the
   99th percentile of the Binance orders (3.0e−5); 10 lakh (1.2e−3) is beyond their 99.99th (4.9e−4). The
   data has no NSE quotes or fills, so neither model is checked on NSE.
+
+### 7. What changed in the reference model
+
+The reference model (a daily NSE stock ranker traded at the next open, kept privately) charged every
+order a flat 0.05% slippage. From findings 5 and 6 it now:
+
+- **Charges each order by its size:** the larger of the flat 0.05% and the square-root estimate of
+  finding 6 (Y and the inputs as printed by `mm report estimators` and `mm report nse`), using
+  volatility and traded value from the days before the trade. The flat rule, the estimate alone and the
+  slower crypto slope stay runnable beside it, and its walk-forward reports all four.
+- **Keeps its verdict:** no version of the model passes its pre-set walk-forward bars under any of the
+  four cost rules. Its figures stay with the model's private code, so none are quoted here.
+- **Checks fills where they can be checked:** paper trading computes fills from the cost model, so it
+  can't test it. The fill check moved to the first small real-money stage: each order's broker price
+  against the open, compared with the model's prediction for that order (the live replay of finding 5
+  is the crypto version of that check).
+- **Says what is untested:** the cost constant comes from crypto orders; nothing in the data checks it
+  on NSE stocks until real orders are placed.
 
 ## Quick start
 
