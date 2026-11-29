@@ -174,7 +174,9 @@ def fit_sqrt(orders: pd.DataFrame, bins: int = 12) -> dict:
 # ---- the NSE lake --------------------------------------------------------------------------------
 
 def lake_dir() -> Path:
-    return Path(os.environ.get("MM_LAKE_DIR", Path.home() / "data" / "lake"))
+    if "MM_LAKE_DIR" not in os.environ:
+        raise SystemExit("set MM_LAKE_DIR to the daily NSE data folder (cm/, universe.parquet)")
+    return Path(os.environ["MM_LAKE_DIR"])
 
 
 def nse_bars(lake: Path | None = None) -> pd.DataFrame:
